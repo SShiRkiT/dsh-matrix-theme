@@ -20,7 +20,7 @@ const failures = [];
 const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
 
 // Evaluate slot registration and navigation without a desktop or a host profile.
-async function checkRail(registration, document) {
+async function checkRail(registration, document, browserWindow) {
   const element = (type, props) => ({ type, props });
   let opened = null;
   let query = '';
@@ -28,6 +28,8 @@ async function checkRail(registration, document) {
   let effects = null;
   let monitorBrowser = false;
   let emptyBrowser = false;
+  const windowListeners = browserWindow.listeners;
+  let mountPoint = null;
   const update = (previous, next) => typeof next === 'function' ? next(previous) : next;
   const snapshotStore = (initial) => {
     let snapshot = initial;
@@ -48,6 +50,7 @@ async function checkRail(registration, document) {
       useMemo: (factory) => factory(),
       useRef: () => ({ current: null }),
       useState: (initial) => {
+        if (initial === undefined) return [mountPoint, (next) => { mountPoint = update(mountPoint, next); }];
         if (initial === null) return [opened, (next) => { opened = update(opened, next); }];
         if (typeof initial === 'string') return [query, (next) => { query = next; }];
         if (monitorBrowser) return [emptyBrowser, (next) => { emptyBrowser = next; }];
@@ -125,13 +128,29 @@ async function checkRail(registration, document) {
       sessionIds: ['past', 'current', 'blank', 'archived', 'child'],
     }],
   };
+  const navList = {};
+  document.querySelector = (selector) => {
+    assert.equal(
+      selector,
+      'html[data-windows-titlebar][data-dsh-matrix][data-dsh-sidebar-collapse="rail"] '
+        + '[class$="_frame"][data-sidebar-collapsed]:not([data-sidebar-drawer]) '
+        + '> [class$="_sidebarCol"] > [data-slot="sidebar"] [class*="_root"]',
+    );
+    return { querySelector: (childSelector) => childSelector.includes('_panelList') ? navList : null };
+  };
+  effects = [];
+  assert.equal(history.component({ ...props, wide: false }), null);
+  const [mountRailHistory] = effects;
+  effects = null;
+  mountRailHistory();
   const control = history.component({
     ...props,
     wide: false,
     useSessions: (select) => select(sessions),
     useWorkspaces: (select) => select(workspaces),
   });
-  const renderControl = () => control.type(control.props).props.children;
+  assert.equal(control.target, navList);
+  const renderControl = () => control.child.type(control.child.props).props.children;
   const [closedButton, noPanel] = renderControl();
   assert.equal(noPanel, null);
   assert.equal(closedButton.props['aria-expanded'], false);
@@ -153,12 +172,23 @@ async function checkRail(registration, document) {
     contains: (target) => target === trigger,
     focus: () => { focused = trigger; },
   };
-  button.props.ref.current = trigger;
+  button.props.ref.current = {
+    contains: (target) => target === trigger,
+    focus: () => { focused = trigger; },
+    getBoundingClientRect: () => ({ left: 16, right: 52, top: 412, bottom: 448 }),
+  };
   panel.props.ref.current = {
     contains: (target) => target === inside,
     focus: () => { focused = inside; },
+    style: { values: new Map(), setProperty(name, value) { this.values.set(name, value); } },
   };
   const unlisten = attachListeners();
+  assert.equal(panel.props.ref.current.style.values.get('--mx-history-left'), '60px');
+  assert.equal(panel.props.ref.current.style.values.get('--mx-history-top'), '412px');
+  assert.equal(panel.props.ref.current.style.values.get('--mx-history-width'), '380px');
+  assert.equal(panel.props.ref.current.style.values.get('--mx-history-height'), '480px');
+  assert.equal(typeof windowListeners.get('resize'), 'function');
+  assert.equal(typeof windowListeners.get('scroll'), 'function');
   assert.equal(focused, inside);
   const pointer = (target) => ({ target });
   const press = (target) => ({ key: 'Escape', target, preventDefault() { this.defaultPrevented = true; } });
@@ -183,6 +213,7 @@ async function checkRail(registration, document) {
   assert.equal(opened, null);
   unlisten();
   assert.equal(document.listeners.size, 0);
+  assert.equal(windowListeners.size, 0);
   const openPanel = () => {
     if (opened === null) closedButton.props.onClick();
     return renderControl()[1].child;
@@ -331,6 +362,17 @@ const client = read('lib/client.js');
 try {
   let registration;
   const listeners = new Map();
+  const browserWindowListeners = new Map();
+  const browserWindow = {
+    listeners: browserWindowListeners,
+    innerWidth: 1280,
+    innerHeight: 900,
+    addEventListener: (type, listener) => browserWindowListeners.set(type, listener),
+    removeEventListener: (type, listener) => {
+      assert.equal(browserWindowListeners.get(type), listener);
+      browserWindowListeners.delete(type);
+    },
+  };
   const document = {
     body: {},
     documentElement: {},
@@ -343,6 +385,7 @@ try {
   };
   vm.runInNewContext(client, {
     window: {
+      ...browserWindow,
       __ModuleLoader__: { load: (value) => { registration = value; } },
       localStorage: { getItem: () => null, setItem: () => {} },
     },
@@ -358,7 +401,7 @@ try {
   for (const service of ['theme', 'slots', 'locale']) {
     assert.ok(exportsProbe.inject?.includes(service), `missing ${service} inject`);
   }
-  await checkRail(registration, document);
+  await checkRail(registration, document, browserWindow);
 } catch (error) {
   failures.push(`lib/client.js client or rail regression: ${error.message}`);
 }
@@ -379,6 +422,25 @@ for (const match of cssNoComments.matchAll(/(^|\n)([^{}\n][^{}]*)\{/g)) {
   }
 }
 if (unscoped.length > 0) failures.push(`unscoped CSS selectors: ${unscoped.join(' | ')}`);
+
+if (!css.includes("[aria-keyshortcuts*='session.search']") || !css.includes("button[aria-label*='search' i]")) {
+  failures.push('rail session-search control is not hidden');
+}
+if (!css.includes("[aria-keyshortcuts*='workspace.add']") || !css.includes("button[aria-label*='add workspace' i]")) {
+  failures.push('rail workspace-add control is not hidden');
+}
+if (!css.includes("[data-dsh-rail-history-panel] {\n  --mx-history-gap: 8px;\n  position: fixed;\n  z-index: 40;\n  display: block;")) {
+  failures.push('rail history panel remains hidden when opened');
+}
+if (!client.includes("createPortal(jsx(HistoryFlyout, props), mountPoint)")) {
+  failures.push('rail history control is not portaled into the navigation list');
+}
+if (!css.includes('[data-dsh-rail-history] {\n  display: block;\n  flex: none;')) {
+  failures.push('rail history control is not in the navigation flow');
+}
+if (css.includes('margin: 48px 0 12px')) {
+  failures.push('new-session control still has the obsolete rail offset');
+}
 
 // 4. Typography stays with DSH's settings, and the surface stays flat.
 if (/--dsw-font-family|--dsh-font-family|font-family\s*:/.test(cssNoComments)) {

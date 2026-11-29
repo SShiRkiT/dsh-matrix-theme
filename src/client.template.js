@@ -499,8 +499,24 @@ function registerRailHistory(ctx, modeStore) {
   ctx.inject(['uiWorkspace'], (child) => {
     const RailHistory = ({ useMode, wide, ...props }) => {
       const mode = useMode((snapshot) => snapshot.mode);
-      if (wide || mode !== 'rail') return null;
-      return jsx(HistoryFlyout, props);
+      const [mountPoint, setMountPoint] = useState(undefined);
+      useEffect(() => {
+        if (wide || mode !== 'rail') {
+          setMountPoint(undefined);
+          return undefined;
+        }
+        const root = document.querySelector(
+          'html[data-windows-titlebar][data-dsh-matrix][data-dsh-sidebar-collapse="rail"] '
+          + '[class$="_frame"][data-sidebar-collapsed]:not([data-sidebar-drawer]) '
+          + '> [class$="_sidebarCol"] > [data-slot="sidebar"] [class*="_root"]',
+        );
+        const target = root?.querySelector('[class*="_panelList"]')
+          ?? root?.querySelector('[class*="_scrollArea"]');
+        setMountPoint(target);
+        return undefined;
+      }, [wide, mode]);
+      if (wide || mode !== 'rail' || !mountPoint) return null;
+      return createPortal(jsx(HistoryFlyout, props), mountPoint);
     };
 
     const HistoryFlyout = ({ t, ...hostProps }) => {
@@ -511,9 +527,26 @@ function registerRailHistory(ctx, modeStore) {
       const portalEvents = useMemo(() => new WeakSet(), []);
       const open = opened !== null;
 
+      const positionPanel = () => {
+        const button = trigger.current;
+        const element = panel.current;
+        if (!button || !element) return;
+        const rect = button.getBoundingClientRect();
+        const gap = 8;
+        const maxHeight = Math.min(720, window.innerHeight - gap * 2);
+        const minimumHeight = Math.min(240, maxHeight);
+        const top = Math.min(rect.top, window.innerHeight - minimumHeight - gap);
+        const height = Math.min(maxHeight, window.innerHeight - Math.max(gap, top) - gap);
+        const width = Math.min(380, window.innerWidth - rect.right - gap * 2);
+        element.style.setProperty('--mx-history-left', `${rect.right + gap}px`);
+        element.style.setProperty('--mx-history-top', `${Math.max(gap, top)}px`);
+        element.style.setProperty('--mx-history-width', `${Math.max(240, width)}px`);
+        element.style.setProperty('--mx-history-height', `${height}px`);
+      };
       useEffect(() => {
         if (!open) return undefined;
         const element = panel.current;
+        positionPanel();
         if (element && !element.contains(document.activeElement)) {
           element.focus({ preventScroll: true });
         }
@@ -531,9 +564,13 @@ function registerRailHistory(ctx, modeStore) {
         };
         document.addEventListener('pointerdown', onPointerDown);
         document.addEventListener('keydown', onKeyDown);
+        window.addEventListener('resize', positionPanel);
+        window.addEventListener('scroll', positionPanel, true);
         return () => {
           document.removeEventListener('pointerdown', onPointerDown);
           document.removeEventListener('keydown', onKeyDown);
+          window.removeEventListener('resize', positionPanel);
+          window.removeEventListener('scroll', positionPanel, true);
         };
       }, [open, portalEvents]);
 

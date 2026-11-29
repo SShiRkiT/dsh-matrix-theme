@@ -460,7 +460,29 @@ html[data-windows-titlebar][data-dsh-matrix][data-dsh-sidebar-collapse='rail'] [
 }
 
 html[data-windows-titlebar][data-dsh-matrix][data-dsh-sidebar-collapse='rail'] [data-sidebar-collapsed]:not([data-sidebar-drawer]) [class$='_sidebarCol'] > [data-slot='sidebar'] > [class*='_root'] {
-  padding: 14px 10px 6px !important;
+  position: relative;
+  padding: 8px 10px 6px !important;
+}
+
+/* Matrix owns the rail history entry. The stock session-search control is
+ * intentionally inert in a collapsed rail, whether Better Workspace is present
+ * or not. */
+html[data-windows-titlebar][data-dsh-matrix][data-dsh-sidebar-collapse='rail'] [data-sidebar-collapsed]:not([data-sidebar-drawer]) [class*='_regionArea'] :is(
+  button[aria-keyshortcuts*='session.search'],
+  button[aria-label*='搜索'],
+  button[aria-label*='search' i]
+) {
+  display: none !important;
+}
+
+/* The collapsed-rail workspace-add control is redundant with the history flyout,
+ * regardless of which workspace browser provides it. */
+html[data-windows-titlebar][data-dsh-matrix][data-dsh-sidebar-collapse='rail'] [data-sidebar-collapsed]:not([data-sidebar-drawer]) [class*='_regionArea'] :is(
+  button[aria-keyshortcuts*='workspace.add'],
+  button[aria-label*='添加工作区'],
+  button[aria-label*='add workspace' i]
+) {
+  display: none !important;
 }
 
 /* New session leaves the caption row and joins the rail. */
@@ -496,6 +518,11 @@ html[data-dsh-matrix] [data-dsh-rail-history] {
 
 html[data-windows-titlebar][data-dsh-matrix][data-dsh-sidebar-collapse='rail'] [data-sidebar-collapsed]:not([data-sidebar-drawer]) [data-dsh-rail-history] {
   display: block;
+  flex: none;
+}
+
+html[data-windows-titlebar][data-dsh-matrix][data-dsh-sidebar-collapse='rail'] [data-sidebar-collapsed]:not([data-sidebar-drawer]) [data-dsh-rail-history-button] {
+  margin: 0;
 }
 
 html[data-windows-titlebar][data-dsh-matrix][data-dsh-sidebar-collapse='rail'] [data-sidebar-collapsed]:not([data-sidebar-drawer]) [class$='_sidebarCol'] :is([data-dsh-rail-history-button], [class*='_triggerRow'] button[class*='_trigger'][aria-haspopup]:not([hidden] *, [class*='_notifications'] *)) {
@@ -542,10 +569,13 @@ html[data-windows-titlebar][data-dsh-matrix][data-dsh-sidebar-collapse='rail']:h
   position: fixed;
   z-index: 40;
   display: block;
-  inset: auto auto var(--mx-history-gap) calc(56px + var(--mx-history-gap));
+  inset: auto;
+  top: var(--mx-history-top, 8px);
+  left: var(--mx-history-left, 64px);
   box-sizing: border-box;
-  width: min(320px, calc(100vw - 56px - 2 * var(--mx-history-gap)));
-  max-height: min(560px, calc(100dvh - var(--dsh-frame-chrome-top, 40px) - 2 * var(--mx-history-gap)));
+  width: var(--mx-history-width, min(380px, calc(100vw - 72px)));
+  height: var(--mx-history-height, min(720px, calc(100dvh - 16px)));
+  max-height: none;
   margin: 0;
   padding: 12px;
   overflow: auto;
@@ -555,15 +585,19 @@ html[data-windows-titlebar][data-dsh-matrix][data-dsh-sidebar-collapse='rail']:h
   -webkit-app-region: no-drag;
 }
 
-html[data-windows-titlebar][data-dsh-matrix][data-dsh-sidebar-collapse='rail']:has([class$='_frame'][data-sidebar-collapsed]:not([data-sidebar-drawer])) > body > [data-dsh-rail-history-panel]:has(> [data-dsh-rail-better-workspace]) {
-  height: min(720px, calc(100dvh - var(--dsh-frame-chrome-top, 40px) - 2 * var(--mx-history-gap)));
-  max-height: none;
+html[data-dsh-matrix] [data-dsh-rail-history-panel]:has(> [data-dsh-rail-better-workspace]) {
   padding: 0;
-  overflow: visible;
+  overflow: hidden;
 }
 
 html[data-dsh-matrix] [data-dsh-rail-better-workspace] {
+  width: 100%;
   height: 100%;
+  min-height: 0;
+}
+
+html[data-dsh-matrix] [data-dsh-rail-better-workspace] .bw-root {
+  min-height: 0;
 }
 
 html[data-dsh-matrix] [data-dsh-rail-history-heading] {

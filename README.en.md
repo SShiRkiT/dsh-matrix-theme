@@ -30,11 +30,11 @@ with the canvas. The sidebar and composer carry the frosted glass.
 - **Sidebar collapse:** choose in Settings → General → "Sidebar collapse". `Icon rail`
   (default) keeps a 56px rail; `Hide navigation` keeps the native Windows behavior.
   The choice is kept in local storage and applies only on Windows desktop.
-- **Rail controls:** click the Workspaces and session history icon above the gear to open
-  the flyout next to the rail without expanding the sidebar. The flyout uses Better
-  Workspace's search when available. Otherwise, Matrix filters workspace names, paths and
-  session titles, not message content. Press Esc or click outside to dismiss the flyout.
-  The gear uses DSH's native account menu or opens Settings directly.
+- **Rail controls:** the collapsed rail no longer shows the ineffective session-search or
+  add-workspace controls. The **Workspaces and session history** button sits after the
+  navigation icons and before the bottom workspace/settings controls. Its flyout follows
+  the button and repositions on window resize or scroll; Better Workspace search and
+  add-workspace controls inside the flyout are unchanged.
 - **Typography:** follows the text font and size in DSH Settings → General → Appearance.
 
 ## Install
