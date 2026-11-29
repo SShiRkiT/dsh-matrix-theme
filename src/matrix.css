@@ -194,17 +194,17 @@ html[data-dsh-matrix] [class$='_sidebarCol'] [class*='_logoRow'] button[class*='
  * the account launcher cannot cover it. Keep the menu anchor visible so CSS
  * anchor positioning renders the portaled menu, while hiding only the original
  * launcher button and keeping update indicators clickable above the dock. */
-html[data-dsh-matrix] [class$='_sidebarCol'] [class*='_triggerRow'] {
+html[data-dsh-matrix] [class$='_frame']:not([data-sidebar-collapsed]) > [class$='_sidebarCol'] [class*='_triggerRow'] {
   position: relative !important;
   min-height: 44px !important;
 }
 
-html[data-dsh-matrix] [class$='_sidebarCol'] [class*='_triggerRow']:has(button[class*='_indicator']) {
+html[data-dsh-matrix] [class$='_frame']:not([data-sidebar-collapsed]) > [class$='_sidebarCol'] [class*='_triggerRow']:has(button[class*='_indicator']) {
   min-height: 0 !important;
   padding: 4px 6px 42px !important;
 }
 
-html[data-dsh-matrix] [class$='_sidebarCol'] [class*='_triggerRow'] [data-slot='settings.launcher'] > * {
+html[data-dsh-matrix] [class$='_frame']:not([data-sidebar-collapsed]) > [class$='_sidebarCol'] [class*='_triggerRow'] [data-slot='settings.launcher'] > * {
   position: absolute !important;
   left: 0 !important;
   right: 0 !important;
@@ -214,22 +214,22 @@ html[data-dsh-matrix] [class$='_sidebarCol'] [class*='_triggerRow'] [data-slot='
   pointer-events: none !important;
 }
 
-html[data-dsh-matrix] [class$='_sidebarCol'] [class*='_triggerRow'] [class*='_anchor'] {
+html[data-dsh-matrix] [class$='_frame']:not([data-sidebar-collapsed]) > [class$='_sidebarCol'] [class*='_triggerRow'] [class*='_anchor'] {
   visibility: visible !important;
   display: block !important;
   height: 44px !important;
   pointer-events: none !important;
 }
 
-html[data-dsh-matrix] [class$='_sidebarCol'] [class*='_triggerRow'] > button:not([class*='_indicator']),
-html[data-dsh-matrix] [class$='_sidebarCol'] [class*='_triggerRow'] [data-slot='settings.launcher'] button,
-html[data-dsh-matrix] [class$='_sidebarCol'] [class*='_triggerRow'] button[aria-haspopup='menu'],
-html[data-dsh-matrix] [class$='_sidebarCol'] [class*='_triggerRow'] button[aria-haspopup='dialog'] {
+html[data-dsh-matrix] [class$='_frame']:not([data-sidebar-collapsed]) > [class$='_sidebarCol'] [class*='_triggerRow'] > button:not([class*='_indicator']),
+html[data-dsh-matrix] [class$='_frame']:not([data-sidebar-collapsed]) > [class$='_sidebarCol'] [class*='_triggerRow'] [data-slot='settings.launcher'] button,
+html[data-dsh-matrix] [class$='_frame']:not([data-sidebar-collapsed]) > [class$='_sidebarCol'] [class*='_triggerRow'] button[aria-haspopup='menu'],
+html[data-dsh-matrix] [class$='_frame']:not([data-sidebar-collapsed]) > [class$='_sidebarCol'] [class*='_triggerRow'] button[aria-haspopup='dialog'] {
   opacity: 0 !important;
   pointer-events: none !important;
 }
 
-html[data-dsh-matrix] [class$='_sidebarCol'] [class*='_triggerRow'] button[class*='_indicator'] {
+html[data-dsh-matrix] [class$='_frame']:not([data-sidebar-collapsed]) > [class$='_sidebarCol'] [class*='_triggerRow'] button[class*='_indicator'] {
   position: relative !important;
   z-index: 35 !important;
   visibility: visible !important;
@@ -442,4 +442,250 @@ html[data-dsh-matrix] ::selection {
 
 html[data-dsh-matrix] :focus-visible {
   outline-color: var(--mx-accent);
+}
+
+/* ---------- Collapsed icon rail (Windows desktop) -------------------------
+ * Stock Windows collapses the sidebar to nothing (frame column 0px). With
+ * data-dsh-sidebar-collapse='rail' the sidebar column keeps a 56px strip: it
+ * overlaps the empty first column and the centre column steps aside. 'hidden'
+ * adds no rule at all, so it is the stock behaviour. ----------------------- */
+html[data-windows-titlebar][data-dsh-matrix][data-dsh-sidebar-collapse='rail'] [class$='_frame'][data-sidebar-collapsed]:not([data-sidebar-drawer]) > [class$='_sidebarCol'] {
+  box-sizing: border-box;
+  width: 56px;
+  justify-self: start;
+}
+
+html[data-windows-titlebar][data-dsh-matrix][data-dsh-sidebar-collapse='rail'] [class$='_frame'][data-sidebar-collapsed]:not([data-sidebar-drawer]) > [class*='_centerCol'] {
+  margin-left: 56px;
+}
+
+html[data-windows-titlebar][data-dsh-matrix][data-dsh-sidebar-collapse='rail'] [data-sidebar-collapsed]:not([data-sidebar-drawer]) [class$='_sidebarCol'] > [data-slot='sidebar'] > [class*='_root'] {
+  padding: 14px 10px 6px !important;
+}
+
+/* New session leaves the caption row and joins the rail. */
+html[data-windows-titlebar][data-dsh-matrix][data-dsh-sidebar-collapse='rail'] [data-sidebar-collapsed]:not([data-sidebar-drawer]) [class$='_sidebarCol'] button[class*='_newSession'] {
+  position: static !important;
+  flex: none;
+  align-self: flex-start;
+  width: 36px !important;
+  height: 36px !important;
+  margin: 0 0 12px !important;
+  border: 1px solid var(--mx-line-soft) !important;
+  border-radius: 6px !important;
+}
+
+html[data-windows-titlebar][data-dsh-matrix][data-dsh-sidebar-collapse='rail'] [data-sidebar-collapsed]:not([data-sidebar-drawer]) [class$='_sidebarCol'] [class*='_panelList'],
+html[data-windows-titlebar][data-dsh-matrix][data-dsh-sidebar-collapse='rail'] [data-sidebar-collapsed]:not([data-sidebar-drawer]) [class$='_sidebarCol'] [class*='_regionArea'] {
+  display: flex !important;
+}
+
+/* In the rail the real launcher is the gear and keeps its native menu anchor. */
+html[data-windows-titlebar][data-dsh-matrix][data-dsh-sidebar-collapse='rail'] [data-sidebar-collapsed]:not([data-sidebar-drawer]) [class$='_sidebarCol'] [class*='_footArea'] {
+  display: flex !important;
+}
+
+html[data-windows-titlebar][data-dsh-matrix][data-dsh-sidebar-collapse='rail'] [data-sidebar-collapsed]:not([data-sidebar-drawer]) [class$='_sidebarCol'] [class*='_triggerRow'][class*='_railRow'] {
+  justify-content: center;
+  margin-block: 4px 0;
+}
+
+html[data-dsh-matrix] [data-dsh-rail-history] {
+  display: none;
+}
+
+html[data-windows-titlebar][data-dsh-matrix][data-dsh-sidebar-collapse='rail'] [data-sidebar-collapsed]:not([data-sidebar-drawer]) [data-dsh-rail-history] {
+  display: block;
+}
+
+html[data-windows-titlebar][data-dsh-matrix][data-dsh-sidebar-collapse='rail'] [data-sidebar-collapsed]:not([data-sidebar-drawer]) [class$='_sidebarCol'] :is([data-dsh-rail-history-button], [class*='_triggerRow'] button[class*='_trigger'][aria-haspopup]:not([hidden] *, [class*='_notifications'] *)) {
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 36px;
+  height: 36px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  color: var(--mx-accent);
+  background: transparent;
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+}
+
+html[data-windows-titlebar][data-dsh-matrix][data-dsh-sidebar-collapse='rail'] [data-sidebar-collapsed]:not([data-sidebar-drawer]) [class$='_sidebarCol'] :is([data-dsh-rail-history-button], [class*='_triggerRow'] button[class*='_trigger'][aria-haspopup]:not([hidden] *, [class*='_notifications'] *)):hover {
+  background: var(--dsw-alias-interactive-bg-hover-accent);
+}
+
+html[data-windows-titlebar][data-dsh-matrix][data-dsh-sidebar-collapse='rail'] [data-sidebar-collapsed]:not([data-sidebar-drawer]) [class$='_sidebarCol'] [class*='_triggerRow'] button[class*='_trigger'][aria-haspopup]:not([hidden] *, [class*='_notifications'] *) > * {
+  display: none;
+}
+
+html[data-windows-titlebar][data-dsh-matrix][data-dsh-sidebar-collapse='rail'] [data-sidebar-collapsed]:not([data-sidebar-drawer]) [class$='_sidebarCol'] [class*='_triggerRow'] button[class*='_trigger'][aria-haspopup]:not([hidden] *, [class*='_notifications'] *)::before {
+  content: '';
+  width: 18px;
+  height: 18px;
+  background: currentColor;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z'/%3E%3Ccircle cx='12' cy='12' r='3'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z'/%3E%3Ccircle cx='12' cy='12' r='3'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+
+html[data-dsh-matrix] > body > [data-dsh-rail-history-panel] {
+  display: none;
+}
+
+/* Stay in the normal stacking order so Better Workspace's menus and dialogs
+ * can render above this body portal. The rail itself is 56px wide. */
+html[data-windows-titlebar][data-dsh-matrix][data-dsh-sidebar-collapse='rail']:has([class$='_frame'][data-sidebar-collapsed]:not([data-sidebar-drawer])) > body > [data-dsh-rail-history-panel] {
+  --mx-history-gap: 8px;
+  position: fixed;
+  z-index: 40;
+  display: block;
+  inset: auto auto var(--mx-history-gap) calc(56px + var(--mx-history-gap));
+  box-sizing: border-box;
+  width: min(320px, calc(100vw - 56px - 2 * var(--mx-history-gap)));
+  max-height: min(560px, calc(100dvh - var(--dsh-frame-chrome-top, 40px) - 2 * var(--mx-history-gap)));
+  margin: 0;
+  padding: 12px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  color: var(--mx-ink);
+  background: #141414;
+  -webkit-app-region: no-drag;
+}
+
+html[data-windows-titlebar][data-dsh-matrix][data-dsh-sidebar-collapse='rail']:has([class$='_frame'][data-sidebar-collapsed]:not([data-sidebar-drawer])) > body > [data-dsh-rail-history-panel]:has(> [data-dsh-rail-better-workspace]) {
+  height: min(720px, calc(100dvh - var(--dsh-frame-chrome-top, 40px) - 2 * var(--mx-history-gap)));
+  max-height: none;
+  padding: 0;
+  overflow: visible;
+}
+
+html[data-dsh-matrix] [data-dsh-rail-better-workspace] {
+  height: 100%;
+}
+
+html[data-dsh-matrix] [data-dsh-rail-history-heading] {
+  margin: 2px 2px 10px;
+  font-weight: 600;
+}
+
+html[data-dsh-matrix] [data-dsh-rail-search] {
+  position: sticky;
+  z-index: 1;
+  top: -12px;
+  display: flex;
+  gap: 6px;
+  margin-bottom: 4px;
+  padding: 4px 2px 8px;
+  background: #141414;
+}
+
+html[data-dsh-matrix] [data-dsh-rail-search] :is(input, button) {
+  box-sizing: border-box;
+  padding: 7px 8px;
+  border: 1px solid var(--mx-line-soft);
+  border-radius: 6px;
+  color: inherit;
+  background: var(--mx-ground);
+  font: inherit;
+}
+
+html[data-dsh-matrix] [data-dsh-rail-search] input {
+  flex: 1;
+  min-width: 0;
+}
+
+html[data-dsh-matrix] [data-dsh-rail-search] button {
+  cursor: pointer;
+}
+
+html[data-dsh-matrix] [data-dsh-rail-search] :focus-visible {
+  outline: 1px solid var(--mx-accent);
+  outline-offset: -1px;
+}
+
+html[data-dsh-matrix] [data-dsh-rail-history-panel] details + details,
+html[data-dsh-matrix] [data-dsh-rail-match-group] + [data-dsh-rail-match-group] {
+  margin-top: 4px;
+  border-top: 1px solid var(--mx-line-soft);
+}
+
+html[data-dsh-matrix] [data-dsh-rail-match-group] h3 {
+  margin: 0;
+  padding: 7px 8px;
+  overflow-wrap: anywhere;
+  font: inherit;
+  font-weight: 600;
+}
+
+html[data-dsh-matrix] [data-dsh-rail-history-panel] summary,
+html[data-dsh-matrix] [data-dsh-rail-history-item] {
+  overflow: hidden;
+  padding: 7px 8px;
+  border-radius: 6px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+html[data-dsh-matrix] [data-dsh-rail-history-item] {
+  display: block;
+  width: calc(100% - 12px);
+  margin-left: 12px;
+  border: 0;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  text-align: start;
+}
+
+html[data-dsh-matrix] [data-dsh-rail-history-panel] summary:hover,
+html[data-dsh-matrix] [data-dsh-rail-history-item]:hover:not(:disabled),
+html[data-dsh-matrix] [data-dsh-rail-history-item][aria-current='true'] {
+  background: var(--dsw-alias-interactive-bg-hover-accent);
+}
+
+html[data-dsh-matrix] [data-dsh-rail-open-workspace] {
+  color: var(--mx-accent);
+}
+
+/* ---------- Settings row: sidebar collapse behaviour ---------------------- */
+html[data-dsh-matrix] [data-dsh-collapse-row] {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px 0;
+  border-bottom: 0.5px solid var(--dsw-alias-border-l2);
+}
+
+html[data-dsh-matrix] [data-dsh-collapse-description] {
+  color: var(--dsw-alias-label-tertiary);
+}
+
+html[data-dsh-matrix] [data-dsh-collapse-options] {
+  display: flex;
+  gap: 8px;
+}
+
+html[data-dsh-matrix] [data-dsh-collapse-option] {
+  flex: 1;
+  box-sizing: border-box;
+  padding: 14px 16px;
+  border: 0.5px solid var(--dsw-alias-border-l4);
+  border-radius: var(--dsw-radius-xl);
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  cursor: pointer;
+}
+
+html[data-dsh-matrix] [data-dsh-collapse-option]:hover {
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+
+html[data-dsh-matrix] [data-dsh-collapse-option][aria-pressed='true'] {
+  border-color: var(--mx-accent);
+  background: var(--dsw-alias-bg-module-platform);
 }

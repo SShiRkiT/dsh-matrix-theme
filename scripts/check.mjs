@@ -1,12 +1,15 @@
 /**
- * Static checks that do not need a running DSH:
- *   - the rebuilt client module parses as ESM
+ * Checks that do not need a running DSH:
+ *   - the rebuilt client module parses and registers
+ *   - the rail history slot filters, searches and routes sessions through DSH
+ *   - the rail reuses an active Better Workspace component without replacing its slot
  *   - the stylesheet is inlined (template marker gone)
  *   - every rule is gated on html[data-dsh-matrix]
  *   - package exports and the cordis patch point at real files
  *   - no font-family/font-size declarations (DSH owns type settings)
  *   - no secrets or local machine paths leaked into the shipped tree
  */
+import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
@@ -16,24 +19,348 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const failures = [];
 const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
 
+// Evaluate slot registration and navigation without a desktop or a host profile.
+async function checkRail(registration, document) {
+  const element = (type, props) => ({ type, props });
+  let opened = null;
+  let query = '';
+  let workspaceEntries = [];
+  let effects = null;
+  let monitorBrowser = false;
+  let emptyBrowser = false;
+  const update = (previous, next) => typeof next === 'function' ? next(previous) : next;
+  const snapshotStore = (initial) => {
+    let snapshot = initial;
+    return { getSnapshot: () => snapshot, set: (next) => { snapshot = next; } };
+  };
+  class MockComponent {
+    constructor(props) {
+      this.props = props;
+    }
+  }
+  const modules = {
+    'react/jsx-runtime': { jsx: element, jsxs: element },
+    'react-dom': { createPortal: (child, target) => ({ child, target }) },
+    react: {
+      Component: MockComponent,
+      useEffect: (effect) => effects?.push(effect),
+      useId: () => 'matrix-history',
+      useMemo: (factory) => factory(),
+      useRef: () => ({ current: null }),
+      useState: (initial) => {
+        if (initial === null) return [opened, (next) => { opened = update(opened, next); }];
+        if (typeof initial === 'string') return [query, (next) => { query = next; }];
+        if (monitorBrowser) return [emptyBrowser, (next) => { emptyBrowser = next; }];
+        return [initial, () => {}];
+      },
+      useSyncExternalStore: (subscribe, getSnapshot) => {
+        const unsubscribe = subscribe(() => {});
+        assert.equal(typeof unsubscribe, 'function');
+        unsubscribe();
+        return getSnapshot();
+      },
+    },
+    '@deepseek-ai/dsh-client-store': { createSnapshotStore: snapshotStore },
+  };
+  const components = new Map();
+  const calls = [];
+  const context = {
+    slots: {
+      inject: (_slot, register) => register(),
+      register: (options, component) => components.set(options.id, { options, component }),
+      entriesOfSlot: (slot) => {
+        assert.equal(slot, 'sidebar.workspaces');
+        return workspaceEntries.slice(0, 1);
+      },
+      subscribe: (slot) => {
+        assert.equal(slot, 'sidebar.workspaces');
+        return () => {};
+      },
+    },
+    locale: { bind: (namespace) => (key) => `${namespace}:${key}` },
+    effect: () => {},
+    inject: (services, start) => {
+      assert.ok(services.includes('uiWorkspace'));
+      start(context);
+    },
+    uiWorkspace: {
+      openSession: (id) => calls.push(['session', id]),
+      openWorkspace: async (id) => calls.push(['workspace', id]),
+    },
+  };
+  registration.factory((name) => {
+    assert.ok(name in modules, `unexpected runtime module: ${name}`);
+    return modules[name];
+  }).apply(context);
+
+  const history = components.get('matrix-session-history');
+  assert.equal(history?.options.name, 'sidebar.footer.action');
+  const settings = components.get('matrix-sidebar-collapse');
+  const { setMode } = settings.options.inject();
+  const modeStore = history.options.inject().hooks.mode;
+  const props = { t: (key) => key, useMode: (select) => select(modeStore.getSnapshot()) };
+  assert.equal(history.component({ ...props, wide: true }), null);
+  setMode('hidden');
+  assert.equal(history.component({ ...props, wide: false }), null);
+  setMode('rail');
+
+  const sessions = {
+    phase: 'ready',
+    ids: ['past', 'current', 'blank', 'archived', 'child', 'loose'],
+    byId: {
+      past: { id: 'past', title: 'Work session' },
+      current: { id: 'current', title: 'Current draft', blank: true, retainedBy: { mainView: 1 } },
+      blank: { id: 'blank', title: 'Quiet draft', blank: true },
+      archived: { id: 'archived', title: 'Archived match' },
+      child: { id: 'child', title: 'Subagent match', origin: 'subagent' },
+      loose: { id: 'loose', displayTitle: 'Ungrouped session' },
+    },
+  };
+  const workspaces = {
+    phase: 'ready',
+    state: 'idle',
+    archivedSessionIds: ['archived'],
+    items: [{
+      workspaceId: 'project', title: 'Project', path: 'D:\\Projects\\Matrix',
+      sessionIds: ['past', 'current', 'blank', 'archived', 'child'],
+    }],
+  };
+  const control = history.component({
+    ...props,
+    wide: false,
+    useSessions: (select) => select(sessions),
+    useWorkspaces: (select) => select(workspaces),
+  });
+  const renderControl = () => control.type(control.props).props.children;
+  const [closedButton, noPanel] = renderControl();
+  assert.equal(noPanel, null);
+  assert.equal(closedButton.props['aria-expanded'], false);
+  closedButton.props.onClick();
+  effects = [];
+  const [button, portal] = renderControl();
+  const [attachListeners] = effects;
+  effects = null;
+  const panel = portal.child;
+  assert.equal(portal.target, document.body);
+  assert.equal(button.props['aria-controls'], panel.props.id);
+  assert.equal(button.props['aria-expanded'], true);
+  assert.equal(panel.props.popover, undefined);
+  const inside = {};
+  const nestedPortal = {};
+  const outside = {};
+  let focused = null;
+  const trigger = {
+    contains: (target) => target === trigger,
+    focus: () => { focused = trigger; },
+  };
+  button.props.ref.current = trigger;
+  panel.props.ref.current = {
+    contains: (target) => target === inside,
+    focus: () => { focused = inside; },
+  };
+  const unlisten = attachListeners();
+  assert.equal(focused, inside);
+  const pointer = (target) => ({ target });
+  const press = (target) => ({ key: 'Escape', target, preventDefault() { this.defaultPrevented = true; } });
+  const nestedPointer = pointer(nestedPortal);
+  panel.props.onPointerDownCapture({ target: nestedPortal, nativeEvent: nestedPointer });
+  document.listeners.get('pointerdown')(nestedPointer);
+  document.listeners.get('pointerdown')(pointer(inside));
+  document.listeners.get('pointerdown')(pointer(trigger));
+  assert.notEqual(opened, null);
+  const nestedEscape = press(nestedPortal);
+  panel.props.onKeyDownCapture({ target: nestedPortal, nativeEvent: nestedEscape });
+  document.listeners.get('keydown')(nestedEscape);
+  document.listeners.get('keydown')({ ...press(inside), defaultPrevented: true });
+  assert.notEqual(opened, null);
+  const escape = press(inside);
+  document.listeners.get('keydown')(escape);
+  assert.equal(escape.defaultPrevented, true);
+  assert.equal(focused, trigger);
+  assert.equal(opened, null);
+  closedButton.props.onClick();
+  document.listeners.get('pointerdown')(pointer(outside));
+  assert.equal(opened, null);
+  unlisten();
+  assert.equal(document.listeners.size, 0);
+  const openPanel = () => {
+    if (opened === null) closedButton.props.onClick();
+    return renderControl()[1].child;
+  };
+  const panelBody = (currentPanel) => {
+    const { type, props } = currentPanel.props.children;
+    return type(props);
+  };
+  const renderList = () => {
+    const list = panelBody(openPanel());
+    const [, controls, results] = list.type(list.props).props.children;
+    return { controls, results: results.type(results.props).props.children.filter(Boolean) };
+  };
+  const groups = renderList().results.filter((item) => item.type === 'details');
+  assert.equal(groups.length, 2);
+  const [label, past, current, workspace] = groups[0].props.children;
+  assert.equal(groups[0].props.children.length, 4);
+  assert.equal(label.props.children, 'Project');
+  assert.equal(past.props.children, 'Work session');
+  assert.equal(current.props['aria-current'], 'true');
+  assert.equal(groups[1].props.children[1].props.children, 'Ungrouped session');
+  await past.props.onClick();
+  await workspace.props.onClick();
+  assert.deepEqual(calls, [['session', 'past'], ['workspace', 'project']]);
+
+  const search = (text) => {
+    const [field] = renderList().controls.props.children;
+    assert.equal(field.props.role, 'searchbox');
+    field.props.onChange({ currentTarget: { value: text } });
+    return renderList();
+  };
+  const rowsIn = (results) => results.flatMap((item) =>
+    Array.isArray(item.props.children) ? item.props.children.slice(1).filter(Boolean) : []);
+  const labelsIn = (results) => Array.from(rowsIn(results), (row) => row.props.children);
+  assert.deepEqual(labelsIn(search('ＰＲＯＪＥＣＴ draft').results), [
+    'Current draft', 'history.openWorkspace',
+  ]);
+  assert.deepEqual(labelsIn(search('d:/projects/matrix').results), [
+    'Work session', 'Current draft', 'history.openWorkspace',
+  ]);
+  assert.deepEqual(labelsIn(search('ungrouped session').results), ['Ungrouped session']);
+  for (const text of ['archived match', 'subagent match', 'quiet draft', 'never matches']) {
+    const { results } = search(text);
+    assert.equal(results.length, 1);
+    assert.equal(results[0].props.children, 'history.noResults');
+  }
+  const [, clear] = renderList().controls.props.children;
+  clear.props.onClick();
+  assert.equal(renderList().controls.props.children[0].props.value, '');
+
+  const bridge = () => { throw new Error('must not use the sidebar bridge'); };
+  const local = { useStore: () => {}, actions: {} };
+  const browserActions = [];
+  const face = {
+    localStore: () => local,
+    setMenuBridge: bridge,
+    contextMenuFaceOf: bridge,
+    shippedBrowserFace: bridge,
+    hooks: { directoryFlow: { getSnapshot: () => true, subscribe: () => () => {} } },
+    open: (...args) => { browserActions.push(['open', ...args]); return 'opened'; },
+    startSession: (...args) => { browserActions.push(['startSession', ...args]); },
+    openWorkspace: async (...args) => {
+      browserActions.push(['openWorkspace', ...args]);
+      if (args[0] === 'denied') throw new Error('denied');
+      return 'workspace opened';
+    },
+  };
+  const better = {
+    locale: 'betterWorkspace',
+    component: () => element('div', { className: 'bw-root' }),
+    inject: () => face,
+  };
+  const groupLabel = () => renderList().results[0].props.children[0].props.children;
+  workspaceEntries = [{ locale: 'workspace' }, better];
+  assert.equal(groupLabel(), 'Project');
+  workspaceEntries = [{ ...better, inject: () => { throw new Error('changed face'); } }];
+  assert.equal(groupLabel(), 'Project');
+  workspaceEntries = [{ ...better, inject: () => ({ ...face, localStore: undefined }) }];
+  assert.equal(groupLabel(), 'Project');
+
+  workspaceEntries = [better];
+  const getBoundary = () => {
+    const body = panelBody(openPanel());
+    const boundary = body.type(body.props);
+    assert.ok(boundary.type.prototype instanceof MockComponent);
+    return new boundary.type(boundary.props);
+  };
+  const getBrowser = () => {
+    const render = getBoundary().render();
+    const wrapper = render.type(render.props);
+    assert.equal(wrapper.props['data-dsh-rail-better-workspace'], '');
+    return wrapper.props.children;
+  };
+  const browser = getBrowser();
+  assert.equal(browser.type, better.component);
+  assert.equal(browser.props.wide, true);
+  assert.equal(browser.props.t('workspace'), 'betterWorkspace:workspace');
+  assert.equal(browser.props.localStore(), local);
+  assert.equal(browser.props.useSessions((snapshot) => snapshot), sessions);
+  assert.equal(browser.props.useWorkspaces((snapshot) => snapshot), workspaces);
+  assert.equal(browser.props.useDirectoryFlow((occupied) => occupied), true);
+  assert.equal(browser.props.hooks, undefined);
+  assert.equal(browser.props.setMenuBridge, undefined);
+  assert.equal(browser.props.contextMenuFaceOf, undefined);
+  assert.equal(browser.props.shippedBrowserFace(), null);
+  assert.equal(face.setMenuBridge, bridge);
+  assert.equal(browser.props.open('past'), 'opened');
+  assert.equal(opened, null);
+  getBrowser().props.startSession('project');
+  assert.equal(opened, null);
+  const workspaceBrowser = getBrowser();
+  await assert.rejects(workspaceBrowser.props.openWorkspace('denied'), /denied/);
+  assert.notEqual(opened, null);
+  const options = { preset: 'custom' };
+  assert.equal(await workspaceBrowser.props.openWorkspace('project', undefined, options), 'workspace opened');
+  assert.equal(opened, null);
+  assert.deepEqual(browserActions, [
+    ['open', 'past'], ['startSession', 'project'],
+    ['openWorkspace', 'denied'], ['openWorkspace', 'project', undefined, options],
+  ]);
+  const delayed = getBrowser().props.openWorkspace('project');
+  closedButton.props.onClick(); // dismiss before the async navigation completes
+  openPanel();
+  await delayed;
+  assert.notEqual(opened, null);
+
+  const boundary = getBoundary();
+  boundary.state = boundary.constructor.getDerivedStateFromError();
+  assert.equal(boundary.render(), boundary.props.fallback);
+  const render = getBoundary().render();
+  effects = [];
+  monitorBrowser = true;
+  const wrapper = render.type(render.props);
+  wrapper.props.ref.current = { querySelector: () => null }; // Better Workspace's own boundary
+  const [checkRendered] = effects;
+  effects = null;
+  checkRendered();
+  assert.equal(render.type(render.props), render.props.fallback);
+  monitorBrowser = false;
+  assert.ok(!Array.from(components.values()).some(({ options }) => options.name === 'sidebar.workspaces'));
+}
+
 // 1. Parse and register the built browser module in the same classic-script
 //    shape DSH uses, then verify the factory's public face.
 const client = read('lib/client.js');
 try {
   let registration;
+  const listeners = new Map();
+  const document = {
+    body: {},
+    documentElement: {},
+    listeners,
+    addEventListener: (type, listener) => listeners.set(type, listener),
+    removeEventListener: (type, listener) => {
+      assert.equal(listeners.get(type), listener);
+      listeners.delete(type);
+    },
+  };
   vm.runInNewContext(client, {
-    window: { __ModuleLoader__: { load: (value) => { registration = value; } } },
+    window: {
+      __ModuleLoader__: { load: (value) => { registration = value; } },
+      localStorage: { getItem: () => null, setItem: () => {} },
+    },
+    document,
     console,
   }, { filename: 'lib/client.js' });
   if (registration === undefined) throw new Error('no __ModuleLoader__.load registration');
   if (registration.id !== 'dsh-matrix-theme') throw new Error(`unexpected module id ${registration.id}`);
-  const exportsProbe = registration.factory(() => {
-    throw new Error('matrix client must not require runtime packages');
+  const exportsProbe = registration.factory((name) => {
+    throw new Error(`matrix client must not require ${name} at load time`);
   });
   if (typeof exportsProbe.apply !== 'function') throw new Error('missing apply export');
-  if (!Array.isArray(exportsProbe.inject) || !exportsProbe.inject.includes('theme')) throw new Error('missing theme inject');
+  for (const service of ['theme', 'slots', 'locale']) {
+    assert.ok(exportsProbe.inject?.includes(service), `missing ${service} inject`);
+  }
+  await checkRail(registration, document);
 } catch (error) {
-  failures.push(`lib/client.js is not a valid DSH client factory: ${error.message}`);
+  failures.push(`lib/client.js client or rail regression: ${error.message}`);
 }
 
 // 2. Marker replaced and CSS present.
@@ -95,4 +422,4 @@ if (failures.length > 0) {
   for (const failure of failures) console.error(' -', failure);
   process.exit(1);
 }
-console.log('OK: bundle parses, rules are scoped, manifest resolves, no type overrides, no secrets.');
+console.log('OK: bundle, rail flyout/search/navigation, Better Workspace adapter and fallback, CSS and package checks.');

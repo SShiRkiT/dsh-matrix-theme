@@ -207,42 +207,26 @@ function pinDark(ctx) {
  */
 function mountBrandDock() {
   let dock;
-  let scheduled = false;
-  let observer;
+  let scheduled;
 
-  const launcherButtons = () => {
-    const row = document.querySelector('[class$="_sidebarCol"] [class*="_triggerRow"]');
-    if (row === null) return [];
-    const candidates = [
-      ...row.querySelectorAll('[data-slot="settings.launcher"] button'),
-      ...row.querySelectorAll('button[aria-haspopup="menu"]'),
-      ...row.querySelectorAll('button[aria-haspopup="dialog"]'),
-      ...[...row.querySelectorAll('[class*="_avatar"]')].map((el) => el.closest('button')),
-      row.querySelector('button[aria-label="Account menu"]'),
-      ...[...row.querySelectorAll('button')].filter((btn) => !/indicator/i.test(btn.className)),
-    ];
-    return [...new Set(candidates.filter((el) => el instanceof HTMLButtonElement && !el.disabled))];
+  const launcherButton = (sidebar) => {
+    const row = sidebar.querySelector('[class*="_triggerRow"]');
+    const candidates = row?.querySelectorAll(
+      'button[aria-haspopup="menu"], button[aria-haspopup="dialog"]',
+    ) ?? [];
+    return [...candidates].find((button) => !button.disabled
+      && !button.closest('[hidden], [inert], [class*="_notifications"], [role="menu"]')) ?? null;
   };
 
-  const accountButton = () => launcherButtons()[0] ?? null;
-
-  const triggerLauncher = () => {
-    const buttons = launcherButtons();
-    if (buttons.length === 0) return;
-    const beforeMenu = document.querySelector('[role="menu"]');
-    const beforeDialog = document.querySelector('[role="dialog"]');
-    const tryIndex = (index) => {
-      if (index >= buttons.length) return;
-      buttons[index].click();
-      if (index + 1 >= buttons.length) return;
-      requestAnimationFrame(() => {
-        const opened = document.querySelector('[role="menu"]') !== beforeMenu
-          || document.querySelector('[role="dialog"]') !== beforeDialog
-          || buttons[index].getAttribute('aria-expanded') === 'true';
-        if (!opened) tryIndex(index + 1);
-      });
-    };
-    tryIndex(0);
+  /**
+   * Copy the brand identity into the dock visual. The brand button only exists
+   * while the sidebar is expanded, so a dock built in the rail starts empty and
+   * is filled the next time the brand shows up.
+   */
+  const fillVisual = (visual, brand) => {
+    if (brand === null || visual.childElementCount > 0) return;
+    const identity = brand.querySelector('[class*="_brandIdentity"]');
+    if (identity !== null) visual.append(identity.cloneNode(true));
   };
 
   const buildDock = (sidebar, brand) => {
@@ -250,8 +234,7 @@ function mountBrandDock() {
     next.dataset.dshBrandDock = '';
     const visual = document.createElement('span');
     visual.dataset.dshBrandVisual = '';
-    const identity = brand.querySelector('[class*="_brandIdentity"]');
-    if (identity !== null) visual.append(identity.cloneNode(true));
+    fillVisual(visual, brand);
     const dots = document.createElement('button');
     dots.type = 'button';
     dots.dataset.dshAccountDots = '';
@@ -261,7 +244,7 @@ function mountBrandDock() {
     next.addEventListener('click', (event) => {
       event.preventDefault();
       event.stopPropagation();
-      triggerLauncher();
+      launcherButton(sidebar)?.click();
     });
     sidebar.append(next);
     return next;
@@ -270,41 +253,609 @@ function mountBrandDock() {
   const ensure = () => {
     const sidebar = document.querySelector('[class$="_sidebarCol"]');
     if (sidebar === null) return;
-    const account = accountButton();
+    if (launcherButton(sidebar) === null) {
+      dock?.remove();
+      return;
+    }
     const brand = sidebar.querySelector('button[class*="_brand"]')
       ?? sidebar.querySelector('[class*="_logoRow"] > [class*="_brand"]');
-    if (account === null || brand === null) return;
-    if (dock !== undefined && dock.isConnected && dock.parentElement === sidebar) return;
+    if (dock !== undefined && dock.isConnected && dock.parentElement === sidebar) {
+      const visual = dock.querySelector('[data-dsh-brand-visual]');
+      if (visual !== null) fillVisual(visual, brand);
+      return;
+    }
     dock?.remove();
     dock = buildDock(sidebar, brand);
   };
 
   const schedule = () => {
-    if (scheduled) return;
-    scheduled = true;
-    requestAnimationFrame(() => {
-      scheduled = false;
+    scheduled ??= requestAnimationFrame(() => {
+      scheduled = undefined;
       ensure();
     });
   };
 
   schedule();
-  observer = new MutationObserver(schedule);
+  const observer = new MutationObserver(schedule);
   observer.observe(document.documentElement, { childList: true, subtree: true });
   return () => {
-    observer?.disconnect();
+    observer.disconnect();
+    if (scheduled !== undefined) cancelAnimationFrame(scheduled);
     dock?.remove();
   };
 }
 
+/** Attribute on <html> carrying the chosen collapse behaviour. */
+const COLLAPSE_ATTRIBUTE = 'data-dsh-sidebar-collapse';
+
+/** localStorage key remembering the collapse behaviour. */
+const COLLAPSE_STORAGE_KEY = 'dsh-matrix:sidebar-collapse';
+
+/** Locale namespace of the settings row. */
+const COLLAPSE_NAMESPACE = 'settings.matrix';
+
+/** Selectable behaviours: 'rail' keeps a slim icon rail, 'hidden' hides the sidebar. */
+const COLLAPSE_MODES = ['rail', 'hidden'];
+
+/** Behaviour used until the user picks one. */
+const DEFAULT_COLLAPSE_MODE = 'rail';
+
+/** Row labels. Keys follow the `settings.*` dictionaries of the stock rows. */
+const COLLAPSE_DICTIONARY = {
+  zh: {
+    'collapse.title': '侧边栏收起方式',
+    'collapse.description': '收起侧边栏时，是完全隐藏，还是保留一条图标导航栏（仅 Windows 桌面端生效）',
+    'collapse.hidden': '导航栏隐藏',
+    'collapse.rail': '导航栏缩略',
+    'history.title': '工作区与历史会话',
+    'history.ungrouped': '未分组',
+    'history.empty': '没有历史会话',
+    'history.loading': '正在加载会话…',
+    'history.search': '搜索工作区和会话',
+    'history.searchPlaceholder': '搜索标题或工作区路径…',
+    'history.clearSearch': '清除',
+    'history.noResults': '没有匹配的工作区或会话',
+    'history.untitled': '未命名会话',
+    'history.openWorkspace': '打开工作区',
+    'history.openFailed': '无法打开，请重试。',
+  },
+  en: {
+    'collapse.title': 'Sidebar collapse',
+    'collapse.description': 'When the sidebar collapses, hide it completely or keep a slim icon rail (Windows desktop only)',
+    'collapse.hidden': 'Hide navigation',
+    'collapse.rail': 'Icon rail',
+    'history.title': 'Workspaces and session history',
+    'history.ungrouped': 'Ungrouped',
+    'history.empty': 'No past sessions',
+    'history.loading': 'Loading sessions…',
+    'history.search': 'Search workspaces and sessions',
+    'history.searchPlaceholder': 'Search titles or workspace paths…',
+    'history.clearSearch': 'Clear',
+    'history.noResults': 'No matching workspaces or sessions',
+    'history.untitled': 'Untitled session',
+    'history.openWorkspace': 'Open workspace',
+    'history.openFailed': 'Could not open. Try again.',
+  },
+};
+
+/**
+ * Read the stored collapse behaviour.
+ * @returns a member of COLLAPSE_MODES; the default when nothing valid is stored.
+ */
+function readCollapseMode() {
+  try {
+    const stored = window.localStorage.getItem(COLLAPSE_STORAGE_KEY);
+    return COLLAPSE_MODES.includes(stored) ? stored : DEFAULT_COLLAPSE_MODE;
+  } catch {
+    return DEFAULT_COLLAPSE_MODE;
+  }
+}
+
+/**
+ * Remember the collapse behaviour; storage failures are not fatal.
+ * @param mode - a member of COLLAPSE_MODES.
+ */
+function writeCollapseMode(mode) {
+  try {
+    window.localStorage.setItem(COLLAPSE_STORAGE_KEY, mode);
+  } catch {
+    // Private mode or a full quota: the choice then lasts for this session only.
+  }
+}
+
+/**
+ * Group navigable host-list sessions in native workspace order.
+ * @param {import('@deepseek-ai/dsh-api-session-controller/client').SessionListState} sessions
+ * @param {import('@deepseek-ai/dsh-api-workspace-controller/client').WorkspaceSnapshot} workspaces
+ */
+function groupRailSessions(sessions, workspaces) {
+  const listed = new Set(sessions.ids);
+  const archived = new Set(workspaces.archivedSessionIds);
+  const assigned = new Set();
+  const visible = (id) => {
+    const row = sessions.byId[id];
+    if (!listed.has(id) || !row || archived.has(id) || row.origin === 'subagent') {
+      return [];
+    }
+    const current = (row.retainedBy?.mainView ?? 0) > 0;
+    return row.blank && !current ? [] : [{ ...row, current }];
+  };
+  const groups = workspaces.items.map((workspace) => ({
+    id: workspace.workspaceId,
+    path: workspace.path,
+    label: workspace.title || workspace.path.split(/[\\/]/).filter(Boolean).pop()
+      || workspace.path,
+    rows: workspace.sessionIds.flatMap((id) => {
+      if (assigned.has(id)) return [];
+      assigned.add(id);
+      return visible(id);
+    }),
+  }));
+  const remaining = sessions.ids.flatMap((id) => assigned.has(id) ? [] : visible(id));
+  if (remaining.length > 0) groups.push({ id: null, label: '', rows: remaining });
+  return groups;
+}
+
+const WORKSPACE_SLOT = 'sidebar.workspaces';
+const BETTER_WORKSPACE_LOCALE = 'betterWorkspace';
+
+/**
+ * Read the active Better Workspace contribution, not a shadowed registration.
+ * Optional slot APIs and unknown plugin versions leave the native view intact.
+ * @param {import('@deepseek-ai/cordis').Context['slots']} slots
+ */
+function activeBetterWorkspace(slots) {
+  try {
+    const entry = slots.entriesOfSlot?.(WORKSPACE_SLOT)?.[0];
+    return entry?.locale === BETTER_WORKSPACE_LOCALE ? entry : null;
+  } catch {
+    return null;
+  }
+}
+
+/** @param {string} text */
+function searchText(text) {
+  return text.normalize('NFKC').toLowerCase().replaceAll('\\', '/');
+}
+
+/**
+ * Read Better Workspace's own browser props, not a copy of its preferences.
+ * The 0.44.2 browser uses its private store rather than the renderer store.
+ * @param {import('@deepseek-ai/cordis').Context} ctx
+ * @param {NonNullable<ReturnType<typeof activeBetterWorkspace>>} entry
+ */
+function betterWorkspaceBrowser(ctx, entry) {
+  try {
+    if (typeof entry.component !== 'function') return null;
+    const face = entry.inject?.();
+    const local = face?.localStore?.();
+    if (typeof local?.useStore !== 'function' || !local.actions) return null;
+    if (!['open', 'startSession', 'openWorkspace'].every((key) => typeof face[key] === 'function')) {
+      return null;
+    }
+    const { hooks, ...props } = face;
+    const directoryFlow = hooks?.directoryFlow;
+    const t = ctx.locale.bind(entry.locale);
+    if (typeof t !== 'function') return null;
+    return { component: entry.component, props, directoryFlow, t };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Search the Matrix fallback without changing the host's grouping or row order.
+ * @param {ReturnType<typeof groupRailSessions>} groups
+ * @param {string[]} terms - Normalized non-empty search tokens.
+ * @param {(key: string) => string} t - Translate fallback titles.
+ */
+function railResults(groups, terms, t) {
+  const matches = (...fields) => {
+    if (terms.length === 0) return true;
+    const haystack = searchText(fields.filter(Boolean).join(' '));
+    return terms.every((term) => haystack.includes(term));
+  };
+  return groups.flatMap((group) => {
+    const label = group.label || t('history.ungrouped');
+    const fields = [label, group.path];
+    const workspaceMatch = matches(...fields);
+    const rows = group.rows.flatMap((row) => {
+      const display = row.title || row.displayTitle || t('history.untitled');
+      if (!workspaceMatch && !matches(...fields, display, row.displayTitle)) return [];
+      return [{ ...row, display }];
+    });
+    if (rows.length === 0 && (group.id === null || !workspaceMatch)) return [];
+    return [{ ...group, label, rows }];
+  });
+}
+
+/**
+ * Register an additive history control without replacing DSH's workspace browser.
+ * @param {import('@deepseek-ai/cordis').Context} ctx - Client context.
+ * @param {ReturnType<import('@deepseek-ai/dsh-client-store').createSnapshotStore<{mode: string}>>} modeStore - Live Matrix preference.
+ */
+function registerRailHistory(ctx, modeStore) {
+  const {
+    Component, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore,
+  } = require('react');
+  const { createPortal } = require('react-dom');
+  const { jsx, jsxs } = require('react/jsx-runtime');
+  const getBetterWorkspace = () => activeBetterWorkspace(ctx.slots);
+  const subscribeWorkspaceSlot = (listener) => ctx.slots.subscribe?.(WORKSPACE_SLOT, listener)
+    ?? (() => {});
+
+  class BetterWorkspaceBoundary extends Component {
+    state = { unavailable: false };
+
+    static getDerivedStateFromError() {
+      return { unavailable: true };
+    }
+
+    render() {
+      return this.state.unavailable ? this.props.fallback : this.props.children;
+    }
+  }
+
+  ctx.inject(['uiWorkspace'], (child) => {
+    const RailHistory = ({ useMode, wide, ...props }) => {
+      const mode = useMode((snapshot) => snapshot.mode);
+      if (wide || mode !== 'rail') return null;
+      return jsx(HistoryFlyout, props);
+    };
+
+    const HistoryFlyout = ({ t, ...hostProps }) => {
+      const panelId = useId();
+      const trigger = useRef(null);
+      const panel = useRef(null);
+      const [opened, setOpened] = useState(null);
+      const portalEvents = useMemo(() => new WeakSet(), []);
+      const open = opened !== null;
+
+      useEffect(() => {
+        if (!open) return undefined;
+        const element = panel.current;
+        if (element && !element.contains(document.activeElement)) {
+          element.focus({ preventScroll: true });
+        }
+        const onPointerDown = (event) => {
+          if (portalEvents.has(event) || element?.contains(event.target)
+            || trigger.current?.contains(event.target)) return;
+          setOpened(null);
+        };
+        const onKeyDown = (event) => {
+          if (event.key !== 'Escape' || event.defaultPrevented || portalEvents.has(event)) return;
+          if (!element?.contains(event.target) && !trigger.current?.contains(event.target)) return;
+          event.preventDefault();
+          trigger.current?.focus({ preventScroll: true });
+          setOpened(null);
+        };
+        document.addEventListener('pointerdown', onPointerDown);
+        document.addEventListener('keydown', onKeyDown);
+        return () => {
+          document.removeEventListener('pointerdown', onPointerDown);
+          document.removeEventListener('keydown', onKeyDown);
+        };
+      }, [open, portalEvents]);
+
+      // React events from child portals bubble through the panel even though
+      // the menu/dialog DOM is outside it. Do not light-dismiss those events.
+      const noteNestedPortal = (event) => {
+        if (!panel.current?.contains(event.target)) portalEvents.add(event.nativeEvent);
+      };
+      return jsxs('div', {
+        'data-dsh-rail-history': '',
+        children: [
+          jsx('button', {
+            type: 'button',
+            ref: trigger,
+            'data-dsh-rail-history-button': '',
+            'aria-label': t('history.title'),
+            'aria-haspopup': 'dialog',
+            'aria-controls': open ? panelId : undefined,
+            'aria-expanded': open,
+            title: t('history.title'),
+            onClick: () => setOpened((previous) => previous === null ? {} : null),
+            children: jsx('svg', {
+              width: 18, height: 18, viewBox: '0 0 24 24', fill: 'none',
+              stroke: 'currentColor', strokeWidth: 1.6, strokeLinecap: 'round',
+              strokeLinejoin: 'round', 'aria-hidden': true,
+              children: jsx('path', {
+                d: 'M3 18V6a1 1 0 0 1 1-1h5l2 2h9a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1Zm5-6h8m-8 3h8',
+              }),
+            }),
+          }),
+          open ? createPortal(jsx('section', {
+            id: panelId,
+            ref: panel,
+            role: 'dialog',
+            tabIndex: -1,
+            'aria-label': t('history.title'),
+            'data-dsh-rail-history-panel': '',
+            onPointerDownCapture: noteNestedPortal,
+            onKeyDownCapture: noteNestedPortal,
+            children: jsx(HistoryBody, {
+              t, hostProps,
+              // A delayed navigation from a dismissed flyout must not close a new one.
+              onNavigate: () => setOpened((current) => current === opened ? null : current),
+            }),
+          }), document.body) : null,
+        ],
+      });
+    };
+
+    const HistoryBody = ({ t, hostProps, onNavigate }) => {
+      const entry = useSyncExternalStore(subscribeWorkspaceSlot, getBetterWorkspace);
+      const BetterBrowser = useMemo(() => {
+        const browser = entry && betterWorkspaceBrowser(ctx, entry);
+        if (!browser) return null;
+        const { component, props: injected, directoryFlow } = browser;
+        const useDirectoryFlow = typeof directoryFlow?.subscribe === 'function'
+          && typeof directoryFlow.getSnapshot === 'function'
+          ? (select) => select(useSyncExternalStore(directoryFlow.subscribe,
+            directoryFlow.getSnapshot)) : undefined;
+
+        const RenderBrowser = ({ fallback, host, close }) => {
+          const container = useRef(null);
+          const [empty, setEmpty] = useState(false);
+          useEffect(() => {
+            const element = container.current;
+            if (!element) return undefined;
+            // Better Workspace wraps its seat in its own boundary that returns
+            // null on failure; our outer error boundary cannot see that error.
+            const check = () => {
+              if (!element.querySelector(':scope > .bw-root')) setEmpty(true);
+            };
+            check();
+            if (typeof MutationObserver !== 'function') return undefined;
+            const observer = new MutationObserver(check);
+            observer.observe(element, { childList: true });
+            return () => observer.disconnect();
+          }, [empty]);
+          if (empty) return fallback;
+
+          const navigate = (action) => (...args) => {
+            const result = action(...args);
+            if (typeof result?.then === 'function') {
+              return Promise.resolve(result).then((value) => {
+                close();
+                return value;
+              });
+            }
+            close();
+            return result;
+          };
+          return jsx('div', {
+            ref: container,
+            'data-dsh-rail-better-workspace': '',
+            children: jsx(component, {
+              ...host,
+              ...injected,
+              t: browser.t,
+              wide: true,
+              expandSidebar: () => {},
+              useDirectoryFlow,
+              shippedBrowserFace: () => null,
+              setMenuBridge: undefined,
+              // Use Better Workspace's local context menu, not the shared
+              // menu wired to the original sidebar instance's action bridge.
+              contextMenuFaceOf: undefined,
+              open: navigate(injected.open),
+              startSession: navigate(injected.startSession),
+              openWorkspace: navigate(injected.openWorkspace),
+            }),
+          });
+        };
+
+        // Reset both boundaries when the elected slot entry changes.
+        return function BetterBrowser({ fallback, ...props }) {
+          return jsx(BetterWorkspaceBoundary, {
+            fallback, children: jsx(RenderBrowser, { fallback, ...props }),
+          });
+        };
+      }, [entry]);
+      const { useSessions, useWorkspaces } = hostProps;
+      const fallback = jsx(HistoryList, { t, useSessions, useWorkspaces, onNavigate });
+      return BetterBrowser ? jsx(BetterBrowser, { fallback, host: hostProps, close: onNavigate })
+        : fallback;
+    };
+
+    const HistoryList = ({ t, useSessions, useWorkspaces, onNavigate }) => {
+      const search = useRef(null);
+      const [query, setQuery] = useState('');
+      useEffect(() => { search.current?.focus({ preventScroll: true }); }, []);
+      const terms = searchText(query).trim().split(/\s+/).filter(Boolean);
+      return jsxs('div', {
+        children: [
+          jsx('div', { 'data-dsh-rail-history-heading': '', children: t('history.title') }),
+          jsxs('div', {
+            role: 'search',
+            'data-dsh-rail-search': '',
+            children: [
+              jsx('input', {
+                type: 'text',
+                role: 'searchbox',
+                ref: search,
+                value: query,
+                'aria-label': t('history.search'),
+                placeholder: t('history.searchPlaceholder'),
+                onChange: (event) => setQuery(event.currentTarget.value),
+              }),
+              query ? jsx('button', {
+                type: 'button',
+                onClick: () => {
+                  setQuery('');
+                  search.current?.focus({ preventScroll: true });
+                },
+                children: t('history.clearSearch'),
+              }) : null,
+            ],
+          }),
+          jsx(HistoryResults, { t, useSessions, useWorkspaces, onNavigate, terms }),
+        ],
+      });
+    };
+
+    const HistoryResults = ({ t, useSessions, useWorkspaces, onNavigate, terms }) => {
+      const sessions = useSessions((snapshot) => snapshot);
+      const workspaces = useWorkspaces((snapshot) => snapshot);
+      const [failed, setFailed] = useState(false);
+      const [busy, setBusy] = useState(false);
+      const ready = sessions.phase === 'ready' && workspaces.phase === 'ready'
+        && workspaces.state !== 'loading';
+      const hostGroups = useMemo(() => ready ? groupRailSessions(sessions, workspaces) : [],
+        [ready, sessions, workspaces]);
+      const groups = railResults(hostGroups, terms, t);
+      const searching = terms.length > 0;
+
+      const navigate = async (action) => {
+        setFailed(false);
+        setBusy(true);
+        try {
+          await action();
+          onNavigate();
+        } catch (error) {
+          console.warn('[matrix] rail navigation failed:', error);
+          setFailed(true);
+        } finally {
+          setBusy(false);
+        }
+      };
+
+      return jsxs('div', {
+        children: [
+          failed ? jsx('p', { role: 'status', children: t('history.openFailed') }) : null,
+          !ready ? jsx('p', { role: 'status', children: t('history.loading') }) : null,
+          ready && groups.length === 0 ? jsx('p', {
+            role: 'status', children: t(searching ? 'history.noResults' : 'history.empty'),
+          }) : null,
+          ...groups.map(({ id, label, path, rows }) => jsxs(searching ? 'section' : 'details', {
+            ...(searching ? { 'data-dsh-rail-match-group': '' } : { open: true }),
+            children: [
+              jsx(searching ? 'h3' : 'summary', { title: path, children: label }),
+              ...rows.map((row) => jsx('button', {
+                type: 'button',
+                disabled: busy,
+                'data-dsh-rail-history-item': '',
+                'aria-current': row.current ? 'true' : undefined,
+                onClick: () => navigate(() => child.uiWorkspace.openSession(row.id)),
+                children: row.display,
+              }, row.id)),
+              id !== null ? jsx('button', {
+                type: 'button',
+                disabled: busy,
+                'data-dsh-rail-history-item': '',
+                'data-dsh-rail-open-workspace': '',
+                onClick: () => navigate(() => child.uiWorkspace.openWorkspace(id)),
+                children: t('history.openWorkspace'),
+              }) : null,
+            ],
+          }, id ?? 'ungrouped')),
+        ],
+      });
+    };
+
+    child.slots.inject('sidebar.footer.action', () => child.slots.register({
+      name: 'sidebar.footer.action',
+      id: 'matrix-session-history',
+      order: 100,
+      locale: COLLAPSE_NAMESPACE,
+      inject: () => ({ hooks: { mode: modeStore } }),
+    }, RailHistory));
+  });
+}
+
+/**
+ * Register the "sidebar collapse" row in the General settings section and keep
+ * the <html> attribute in step with the choice.
+ * @param ctx - client cordis context (needs `slots` and `locale`).
+ * @returns object with `sync()` that re-applies the attribute and `dispose()`
+ *   that removes it.
+ */
+function mountCollapseSetting(ctx) {
+  const root = document.documentElement;
+  let mode = readCollapseMode();
+  let active = false;
+
+  const writeAttribute = () => {
+    if (active) root.setAttribute(COLLAPSE_ATTRIBUTE, mode);
+  };
+
+  try {
+    const { createSnapshotStore } = require('@deepseek-ai/dsh-client-store');
+    const { jsx, jsxs } = require('react/jsx-runtime');
+    const store = createSnapshotStore({ mode });
+
+    const setMode = (next) => {
+      if (!COLLAPSE_MODES.includes(next)) return;
+      mode = next;
+      writeCollapseMode(next);
+      writeAttribute();
+      store.set({ mode: next });
+    };
+
+    const CollapseRow = ({ t, useMode, setMode: choose }) => {
+      const current = useMode((snapshot) => snapshot.mode);
+      return jsxs('div', {
+        'data-dsh-collapse-row': '',
+        children: [
+          jsx('div', { 'data-dsh-collapse-title': '', children: t('collapse.title') }),
+          jsx('div', { 'data-dsh-collapse-description': '', children: t('collapse.description') }),
+          jsx('div', {
+            'data-dsh-collapse-options': '',
+            children: COLLAPSE_MODES.map((id) => jsx('button', {
+              type: 'button',
+              'data-dsh-collapse-option': id,
+              'aria-pressed': current === id,
+              onClick: () => choose(id),
+              children: t(`collapse.${id}`),
+            }, id)),
+          }),
+        ],
+      });
+    };
+
+    ctx.effect(
+      () => ctx.locale.register(COLLAPSE_NAMESPACE, COLLAPSE_DICTIONARY),
+      'dsh-matrix: settings row dictionaries',
+    );
+    ctx.slots.inject('settings.general.item', () => ctx.slots.register({
+      name: 'settings.general.item',
+      id: 'matrix-sidebar-collapse',
+      order: 12,
+      locale: COLLAPSE_NAMESPACE,
+      inject: () => ({ hooks: { mode: store }, setMode }),
+    }, CollapseRow));
+    try {
+      registerRailHistory(ctx, store);
+    } catch (error) {
+      console.warn('[matrix] rail history unavailable:', error);
+    }
+  } catch (error) {
+    // The skin still follows the stored choice; only the in-app row is missing.
+    console.warn('[matrix] sidebar collapse row unavailable:', error);
+  }
+
+  return {
+    sync() {
+      active = true;
+      writeAttribute();
+    },
+    dispose() {
+      active = false;
+      root.removeAttribute(COLLAPSE_ATTRIBUTE);
+    },
+  };
+}
+
 /** Required client services. */
-const inject = ['theme'];
+const inject = ['theme', 'slots', 'locale'];
 
 /**
  * Client plugin body.
  * @param ctx - client cordis context.
  */
 function apply(ctx) {
+  const collapse = mountCollapseSetting(ctx);
   ctx.effect(() => {
     const root = document.documentElement;
     root.setAttribute(ROOT_ATTRIBUTE, '');
@@ -325,8 +876,10 @@ function apply(ctx) {
 
     const offTheme = pinDark(ctx);
     const offDock = mountBrandDock();
+    collapse.sync();
 
     return () => {
+      collapse.dispose();
       offDock();
       offTheme();
       disposeTokens();

@@ -27,6 +27,14 @@ with the canvas. The sidebar and composer carry the frosted glass.
   and close sitting directly on the page; the sidebar hairline runs to the top edge, and the
   session header is a flat divided band.
 - **Radii:** square sidebar and title band; 10px composer; 8px menus; 4–6px controls.
+- **Sidebar collapse:** choose in Settings → General → "Sidebar collapse". `Icon rail`
+  (default) keeps a 56px rail; `Hide navigation` keeps the native Windows behavior.
+  The choice is kept in local storage and applies only on Windows desktop.
+- **Rail controls:** click the Workspaces and session history icon above the gear to open
+  the flyout next to the rail without expanding the sidebar. The flyout uses Better
+  Workspace's search when available. Otherwise, Matrix filters workspace names, paths and
+  session titles, not message content. Press Esc or click outside to dismiss the flyout.
+  The gear uses DSH's native account menu or opens Settings directly.
 - **Typography:** follows the text font and size in DSH Settings → General → Appearance.
 
 ## Install
@@ -81,6 +89,14 @@ The layout, glass and title bar are implemented against the current DSH DOM. If 
 release changes one of these hooks, update the selectors in `src/matrix.css`;
 `scripts/check.mjs` keeps every rule scoped under `html[data-dsh-matrix]` and keeps the
 stylesheet flat.
+
+When [`dsh-better-workspace`](https://github.com/KannaKuron/dsh-better-workspace) owns the
+workspace slot, the Windows rail flyout renders its own workspace browser and shares its
+view state: nested folders, expanded groups, sorting, custom styling and search. The
+flyout uses Better Workspace's local context menu and leaves the sidebar slot, shared
+menu bridge and global shortcuts with the original browser. The adapter targets the
+private interface of `dsh-better-workspace` 0.44.2. If the plugin is absent, superseded or
+incompatible, the flyout falls back to Matrix's searchable DSH list.
 
 ## Development
 
