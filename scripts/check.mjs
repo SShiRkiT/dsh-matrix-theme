@@ -398,9 +398,13 @@ try {
     throw new Error(`matrix client must not require ${name} at load time`);
   });
   if (typeof exportsProbe.apply !== 'function') throw new Error('missing apply export');
-  for (const service of ['theme', 'slots', 'locale']) {
+  for (const service of ['theme', 'slots', 'locale', 'layout']) {
     assert.ok(exportsProbe.inject?.includes(service), `missing ${service} inject`);
   }
+  assert.ok(client.includes("id: 'matrix-sidebar-startup'"), 'startup sidebar setting is not registered');
+  assert.ok(client.includes("startupBehavior === 'collapsed'"), 'startup collapse preference is not applied');
+  assert.ok(client.includes('ctx.layout.toggleSidebar()'), 'startup behavior does not use DSH layout service');
+  assert.ok(client.includes("'dsh-matrix:startup-sidebar'"), 'startup preference is not persisted');
   await checkRail(registration, document, browserWindow);
 } catch (error) {
   failures.push(`lib/client.js client or rail regression: ${error.message}`);

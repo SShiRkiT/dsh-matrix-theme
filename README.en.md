@@ -30,6 +30,10 @@ with the canvas. The sidebar and composer carry the frosted glass.
 - **Sidebar collapse:** choose in Settings → General → "Sidebar collapse". `Icon rail`
   (default) keeps a 56px rail; `Hide navigation` keeps the native Windows behavior.
   The choice is kept in local storage and applies only on Windows desktop.
+- **Startup sidebar behavior:** choose `Keep open` or `Collapse on startup` in
+  Settings → General → "Startup sidebar behavior". The latter calls DSH's sidebar
+  toggle once when the Matrix plugin starts; it only affects startup and does not
+  prevent reopening the sidebar during the current run.
 - **Rail controls:** the collapsed rail no longer shows the ineffective session-search or
   add-workspace controls. The **Workspaces and session history** button sits after the
   navigation icons and before the bottom workspace/settings controls. Its flyout follows

@@ -291,6 +291,15 @@ const COLLAPSE_ATTRIBUTE = 'data-dsh-sidebar-collapse';
 /** localStorage key remembering the collapse behaviour. */
 const COLLAPSE_STORAGE_KEY = 'dsh-matrix:sidebar-collapse';
 
+/** localStorage key remembering the startup sidebar behaviour. */
+const STARTUP_SIDEBAR_STORAGE_KEY = 'dsh-matrix:startup-sidebar';
+
+/** Selectable startup behaviours. */
+const STARTUP_SIDEBAR_BEHAVIORS = ['open', 'collapsed'];
+
+/** Startup behaviour used until the user picks one. */
+const DEFAULT_STARTUP_SIDEBAR_BEHAVIOR = 'open';
+
 /** Locale namespace of the settings row. */
 const COLLAPSE_NAMESPACE = 'settings.matrix';
 
@@ -307,6 +316,10 @@ const COLLAPSE_DICTIONARY = {
     'collapse.description': '收起侧边栏时，是完全隐藏，还是保留一条图标导航栏（仅 Windows 桌面端生效）',
     'collapse.hidden': '导航栏隐藏',
     'collapse.rail': '导航栏缩略',
+    'startup.title': '启动时侧边栏行为',
+    'startup.description': '进入 DSH 时保持默认展开，或自动收起侧边栏',
+    'startup.open': '保持打开',
+    'startup.collapsed': '启动时收起',
     'history.title': '工作区与历史会话',
     'history.ungrouped': '未分组',
     'history.empty': '没有历史会话',
@@ -324,6 +337,10 @@ const COLLAPSE_DICTIONARY = {
     'collapse.description': 'When the sidebar collapses, hide it completely or keep a slim icon rail (Windows desktop only)',
     'collapse.hidden': 'Hide navigation',
     'collapse.rail': 'Icon rail',
+    'startup.title': 'Startup sidebar behavior',
+    'startup.description': 'Keep the sidebar open or collapse it when DSH starts',
+    'startup.open': 'Keep open',
+    'startup.collapsed': 'Collapse on startup',
     'history.title': 'Workspaces and session history',
     'history.ungrouped': 'Ungrouped',
     'history.empty': 'No past sessions',
@@ -358,6 +375,32 @@ function readCollapseMode() {
 function writeCollapseMode(mode) {
   try {
     window.localStorage.setItem(COLLAPSE_STORAGE_KEY, mode);
+  } catch {
+    // Private mode or a full quota: the choice then lasts for this session only.
+  }
+}
+
+/**
+ * Read the startup sidebar preference.
+ * @returns 'open' or 'collapsed'.
+ */
+function readStartupSidebarBehavior() {
+  try {
+    const stored = window.localStorage.getItem(STARTUP_SIDEBAR_STORAGE_KEY);
+    return STARTUP_SIDEBAR_BEHAVIORS.includes(stored)
+      ? stored : DEFAULT_STARTUP_SIDEBAR_BEHAVIOR;
+  } catch {
+    return DEFAULT_STARTUP_SIDEBAR_BEHAVIOR;
+  }
+}
+
+/**
+ * Persist the startup sidebar preference; storage failures are non-fatal.
+ * @param behavior - 'open' or 'collapsed'.
+ */
+function writeStartupSidebarBehavior(behavior) {
+  try {
+    window.localStorage.setItem(STARTUP_SIDEBAR_STORAGE_KEY, behavior);
   } catch {
     // Private mode or a full quota: the choice then lasts for this session only.
   }
@@ -851,6 +894,34 @@ function mountCollapseSetting(ctx) {
       });
     };
 
+    const startupStore = createSnapshotStore({ behavior: readStartupSidebarBehavior() });
+    const setStartupBehavior = (next) => {
+      if (!STARTUP_SIDEBAR_BEHAVIORS.includes(next)) return;
+      writeStartupSidebarBehavior(next);
+      startupStore.set({ behavior: next });
+    };
+
+    const StartupSidebarRow = ({ t, useBehavior, setBehavior: choose }) => {
+      const current = useBehavior((snapshot) => snapshot.behavior);
+      return jsxs('div', {
+        'data-dsh-collapse-row': '',
+        children: [
+          jsx('div', { 'data-dsh-collapse-title': '', children: t('startup.title') }),
+          jsx('div', { 'data-dsh-collapse-description': '', children: t('startup.description') }),
+          jsx('div', {
+            'data-dsh-collapse-options': '',
+            children: STARTUP_SIDEBAR_BEHAVIORS.map((id) => jsx('button', {
+              type: 'button',
+              'data-dsh-collapse-option': id,
+              'aria-pressed': current === id,
+              onClick: () => choose(id),
+              children: t(`startup.${id}`),
+            }, id)),
+          }),
+        ],
+      });
+    };
+
     ctx.effect(
       () => ctx.locale.register(COLLAPSE_NAMESPACE, COLLAPSE_DICTIONARY),
       'dsh-matrix: settings row dictionaries',
@@ -862,6 +933,13 @@ function mountCollapseSetting(ctx) {
       locale: COLLAPSE_NAMESPACE,
       inject: () => ({ hooks: { mode: store }, setMode }),
     }, CollapseRow));
+    ctx.slots.inject('settings.general.item', () => ctx.slots.register({
+      name: 'settings.general.item',
+      id: 'matrix-sidebar-startup',
+      order: 13,
+      locale: COLLAPSE_NAMESPACE,
+      inject: () => ({ hooks: { behavior: startupStore }, setBehavior: setStartupBehavior }),
+    }, StartupSidebarRow));
     try {
       registerRailHistory(ctx, store);
     } catch (error) {
@@ -885,7 +963,7 @@ function mountCollapseSetting(ctx) {
 }
 
 /** Required client services. */
-const inject = ['theme', 'slots', 'locale'];
+const inject = ['theme', 'slots', 'locale', 'layout'];
 
 /**
  * Client plugin body.
@@ -893,7 +971,9 @@ const inject = ['theme', 'slots', 'locale'];
  */
 function apply(ctx) {
   const collapse = mountCollapseSetting(ctx);
+  const startupBehavior = readStartupSidebarBehavior();
   ctx.effect(() => {
+    if (startupBehavior === 'collapsed') ctx.layout.toggleSidebar();
     const root = document.documentElement;
     root.setAttribute(ROOT_ATTRIBUTE, '');
 
