@@ -1,6 +1,6 @@
 {
   "name": "dsh-matrix-theme",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "description": "Matrix — a dark, glassmorphic theme for the DeepSeek Harness web UI",
   "type": "module",
   "main": "lib/index.js",
@@ -33,7 +33,10 @@
   },
   "scripts": {
     "build": "node scripts/build.mjs",
-    "check": "node scripts/check.mjs"
+    "check": "node scripts/build.mjs --check && node scripts/check.mjs",
+    "check:bundle": "node scripts/build.mjs --check",
+    "check:static": "node scripts/check-static.mjs",
+    "check:static-tests": "node scripts/check-static-tests.mjs"
   },
   "keywords": [
     "dsh",

@@ -27,19 +27,41 @@ with the canvas. The sidebar and composer carry the frosted glass.
   and close sitting directly on the page; the sidebar hairline runs to the top edge, and the
   session header is a flat divided band.
 - **Radii:** square sidebar and title band; 10px composer; 8px menus; 4–6px controls.
-- **Sidebar collapse:** choose in Settings → General → "Sidebar collapse". `Icon rail`
-  (default) keeps a 56px rail; `Hide navigation` keeps the native Windows behavior.
+- **Sidebar collapse:** choose in the plugin settings page (Settings → Plugins → Matrix theme → Sidebar and navigation). `Icon rail`
+  (default) keeps a 56px rail; `Fully hidden` keeps the native Windows behavior.
   The choice is kept in local storage and applies only on Windows desktop.
-- **Startup sidebar behavior:** choose `Keep open` or `Collapse on startup` in
-  Settings → General → "Startup sidebar behavior". The latter calls DSH's sidebar
-  toggle once when the Matrix plugin starts; it only affects startup and does not
-  prevent reopening the sidebar during the current run.
+- **Startup sidebar:** choose `Keep open` or `Collapse on startup` in the same settings page.
+  The latter calls DSH's sidebar toggle once when the Matrix plugin starts; it only affects
+  startup and does not prevent reopening the sidebar during the current run.
 - **Rail controls:** the collapsed rail no longer shows the ineffective session-search or
   add-workspace controls. The **Workspaces and session history** button sits after the
   navigation icons and before the bottom workspace/settings controls. Its flyout follows
   the button and repositions on window resize or scroll; Better Workspace search and
   add-workspace controls inside the flyout are unchanged.
 - **Typography:** follows the text font and size in DSH Settings → General → Appearance.
+
+## Interaction & Performance
+
+All controls live on the dedicated plugin configuration page (Settings → Plugins → Matrix theme).
+Changes apply immediately, support one-click reset to defaults, and migrate legacy settings cleanly:
+
+- **Smooth caret:** lightweight DOM caret using the Matrix accent, with adjustable follow
+  time (15–120 ms), idle blinking (solid while moving or during IME composition), and three
+  widths (small / medium / large).
+- **Expand and collapse:**
+  - **Reasoning preview:** auto-expand live reasoning, keep reasoning expanded, configurable
+    maximum preview lines (8–40 lines with faded scrolling that pauses when you scroll up),
+    post-completion collapse delay (0–5000 ms, default 1500 ms), and collapse animation
+    (0–400 ms, set to 0 for instant collapse). Respects manual toggles and leaves historical
+    reasoning untouched.
+  - **Keep tools expanded:** independent switch that keeps expandable tool rows open while
+    respecting manual folds and `preparing` states.
+- **Scrolling and long conversations:**
+  - **Smooth conversation follow:** eases downward bottom-follow scrolling, pauses immediately
+    when you scroll up to read, and stays out of the way of native shrink/anchor compensation.
+  - **Optimize older turns:** skips painting distant inactive turns via `content-visibility: hidden`
+    with measured height placeholders without removing content; configurable latest turns kept
+    (1–50) and reading warmth protection (0–120 minutes).
 
 ## Install
 
@@ -79,20 +101,20 @@ Settings → General → Appearance.
 
 ## Compatibility
 
-Developed and verified against **DeepSeek Harness 0.2.1-rc.2**. The theme builds on the
-client plugin surface (`ctx.theme.overrideTokens`, `ctx.effect`) and the current DSH DOM
-hooks:
+Compatible with **DeepSeek Harness >= 0.2.1-rc.2** (verified on **0.2.2-rc.5**). The theme builds on the
+client plugin surface (`ctx.theme.overrideTokens`, `ctx.slots`, `ctx.locale`, `ctx.layout`, `ctx.effect`)
+and the current DSH DOM hooks:
 
 - `header` + `[data-slot="conversation.header"]` for the session band
 - `[data-composer-card]` for the composer
 - `[class$="_sidebarCol"]` for the sidebar
-- `[data-phase]` and `[data-conversation-content]` for the conversation root
+- `[data-phase]`, `[data-conversation-content]`, and `[data-conversation-scroll]` for the conversation root and scroller
 - `[data-windows-titlebar]` for the Windows caption row
 
 The layout, glass and title bar are implemented against the current DSH DOM. If a future DSH
-release changes one of these hooks, update the selectors in `src/matrix.css`;
-`scripts/check.mjs` keeps every rule scoped under `html[data-dsh-matrix]` and keeps the
-stylesheet flat.
+release changes one of these hooks, update the selectors in `src/styles/matrix.css` and
+`src/styles/features.css`; `scripts/check.mjs` keeps every rule scoped under `html[data-dsh-matrix]`
+and keeps the stylesheet flat.
 
 When [`dsh-better-workspace`](https://github.com/KannaKuron/dsh-better-workspace) owns the
 workspace slot, the Windows rail flyout renders its own workspace browser and shares its
@@ -105,24 +127,29 @@ incompatible, the flyout falls back to Matrix's searchable DSH list.
 ## Development
 
 ```bash
-node scripts/build.mjs   # inline src/matrix.css into the ModuleLoader factory
-node scripts/check.mjs   # parse, scope, typography and gradient checks
+npm run build   # pack src/ into the ModuleLoader factory at lib/client.js
+npm run check   # verify bundle freshness, scope/typography/security guards and regression tests
 ```
 
 Layout:
 
 ```text
-src/matrix.css           # all visual rules, scoped to data-dsh-matrix
-src/client.template.js   # browser half: tokens, dark pin, style injection
+src/index.js             # browser entry: tokens, dark pin, style injection and module wiring
+src/store.js             # zero-dependency settings store with legacy localStorage migration
+src/tokens.js            # Matrix palette and surface tokens
+src/locales.js           # English and Chinese dictionaries
+src/styles/matrix.css    # visual theme rules, scoped to html[data-dsh-matrix]
+src/styles/features.css  # interaction enhancements and settings page styles
+src/modules/             # brand dock, rail history, config panel, smooth caret, think preview, tool disclosure, smooth scroll, turn recycle
 lib/client.js            # built artifact loaded by DSH
 lib/index.js             # empty host half so the package mounts in cordis
-scripts/build.mjs        # zero-dependency build
-scripts/check.mjs        # static checks
+scripts/build.mjs        # zero-dependency bundler
+scripts/check.mjs        # full verification and regression runner
 ```
 
 `lib/client.js` is a classic script that registers a `__ModuleLoader__.load` factory, the
 shape DSH's client module system expects. Rebuild and commit `lib/client.js` after changing
-the CSS.
+anything under `src/`.
 
 ## Credits
 
