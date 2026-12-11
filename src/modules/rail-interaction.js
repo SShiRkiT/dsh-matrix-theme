@@ -13,6 +13,8 @@ function railInteraction({ document, window, contains, cancelClose, resume }) {
   let armTimer = null;
   let releaseTimer = null;
   let dragging = false;
+  let dragToken = null;
+  let dragCheckTimer = null;
   let menuActive = false;
   let pointer = null;
   let lastTarget = null;
@@ -61,7 +63,11 @@ function railInteraction({ document, window, contains, cancelClose, resume }) {
       && (event.clientX !== 0 || event.clientY !== 0) && document.elementFromPoint) {
       lastTarget = document.elementFromPoint(event.clientX, event.clientY);
     }
-    if (all) { dragging = false; pointer = null; }
+    if (all) {
+      dragging = false; dragToken = null; pointer = null;
+      if (dragCheckTimer !== null) window.clearTimeout(dragCheckTimer);
+      dragCheckTimer = null;
+    }
     else if (!dragging) pointer = null;
     if (releaseTimer !== null) window.clearTimeout(releaseTimer);
     // Drop handlers and menu actions must finish before leave-close is restored.
@@ -99,9 +105,22 @@ function railInteraction({ document, window, contains, cancelClose, resume }) {
     }
   });
   listen(document, 'dragstart', (event) => {
-    if (!contains(event.target)) return;
+    if (event.defaultPrevented || !contains(event.target)) return;
+    const token = {};
+    dragToken = token;
     dragging = true;
     cancelClose();
+    // Target/React handlers run after capture; a cancelled start has no dragend.
+    // stopPropagation alone is valid BW dragging, so only cancellation unlocks.
+    const checkCancelled = () => {
+      if (disposed || dragToken !== token || !event.defaultPrevented) return;
+      end(event, true);
+    };
+    Promise.resolve().then(checkCancelled);
+    // Native dispatch may checkpoint microtasks between listeners. Validate
+    // once after dispatch too, even when BW stops propagation at the target.
+    if (dragCheckTimer !== null) window.clearTimeout(dragCheckTimer);
+    dragCheckTimer = window.setTimeout(() => { dragCheckTimer = null; checkCancelled(); }, 0);
   });
   listen(document, 'dragover', track);
   listen(document, 'drop', (event) => end(event, true));
@@ -128,6 +147,9 @@ function railInteraction({ document, window, contains, cancelClose, resume }) {
     dispose() {
       if (disposed) return;
       disposed = true;
+      dragToken = null;
+      if (dragCheckTimer !== null) window.clearTimeout(dragCheckTimer);
+      dragCheckTimer = null;
       observer?.disconnect();
       for (const unlisten of listeners) unlisten();
       if (armTimer !== null) window.clearTimeout(armTimer);

@@ -48,10 +48,13 @@ function events() {
       const key = type + ':' + capture;
       assert.equal(listeners.get(key), callback); listeners.delete(key);
     },
-    dispatch(type, input = {}) {
-      const event = { type, button: 0, pointerId: 1, ...input };
+    dispatch(type, input = {}, atTarget) {
+      const event = { type, button: 0, pointerId: 1, defaultPrevented: false, cancelBubble: false,
+        preventDefault() { this.defaultPrevented = true; },
+        stopPropagation() { this.cancelBubble = true; }, ...input };
       listeners.get(type + ':true')?.(event);
-      listeners.get(type + ':false')?.(event);
+      if (!event.cancelBubble) atTarget?.(event);
+      if (!event.cancelBubble) listeners.get(type + ':false')?.(event);
       return event;
     },
   };
@@ -296,5 +299,102 @@ await check('incompatible menu callbacks or resolutions fail closed into the cal
   menu.setBridge(owner().face);
   assert.throws(() => menu.faceOf().open(target, {}), /unsupported menu resolution/);
   assert.equal(unavailable, 2); assert.equal(menu.getSnapshot(), null); menu.dispose();
+});
+await check('an already-cancelled dragstart never acquires a native lease and pointerup restores leave-close', async () => {
+  const h = region();
+  h.document.dispatch('pointerdown', { target: h.row, pointerId: 7 });
+  h.document.dispatch('dragstart', { target: h.row, defaultPrevented: true });
+  h.document.dispatch('pointerup', { target: h.outside, pointerId: 7 });
+  await Promise.resolve();
+  h.clock.advance(220);
+  assert.equal(h.activity.held(), false);
+  h.clock.advance(220);
+  assert.equal(h.closed, true);
+  h.clean();
+});
+await check('target-stage drag cancellation releases only its own lease and disposed checks stay inert', async () => {
+  const h = region();
+  h.document.dispatch('pointerdown', { target: h.row });
+  const event = h.document.dispatch('dragstart', { target: h.row }, (event) => event.preventDefault());
+  assert.equal(event.defaultPrevented, true);
+  h.document.dispatch('pointermove', { target: h.outside });
+  h.leave(h.outside);
+  await Promise.resolve();
+  h.clock.advance(220);
+  assert.equal(h.activity.held(), false, 'cancelled native start must not leave either gesture lease behind');
+  h.clock.advance(220);
+  assert.equal(h.closed, true, 'no dragend is dispatched for a cancelled start');
+  h.clean();
+
+  // Browser-driven dispatch can checkpoint microtasks between capture and
+  // target listeners, unlike a nested JavaScript dispatchEvent call.
+  const native = region();
+  native.document.dispatch('pointerdown', { target: native.row });
+  const nativeEvent = { type: 'dragstart', target: native.row, defaultPrevented: false };
+  native.document.listeners.get('dragstart:true')(nativeEvent);
+  await Promise.resolve();
+  nativeEvent.defaultPrevented = true; // target listener runs after the checkpoint
+  native.document.dispatch('pointermove', { target: native.outside });
+  native.leave(native.outside);
+  native.clock.advance(440);
+  assert.equal(native.activity.held(), false);
+  assert.equal(native.closed, true, 'post-dispatch validation must observe target cancellation');
+  native.clean();
+
+  const replacement = region();
+  replacement.document.dispatch('dragstart', { target: replacement.row }, (event) => event.preventDefault());
+  replacement.document.dispatch('dragstart', { target: replacement.row });
+  await Promise.resolve();
+  replacement.document.dispatch('dragover', { target: replacement.outside });
+  replacement.clock.advance(1000);
+  assert.equal(replacement.activity.held(), true, 'a stale cancellation must not release a newer drag');
+  replacement.document.dispatch('drop', { target: replacement.outside });
+  replacement.clock.advance(220);
+  assert.equal(replacement.closed, true);
+  replacement.clean();
+
+  const disposed = region();
+  disposed.document.dispatch('dragstart', { target: disposed.row }, (event) => event.preventDefault());
+  disposed.clean();
+  await Promise.resolve();
+  assert.equal(disposed.clock.pending.size, 0, 'late cancellation cannot recreate timers after dispose');
+});
+await check('BW stopPropagation without preventDefault keeps the native lease until an actual drop', async () => {
+  const h = region();
+  h.document.dispatch('pointerdown', { target: h.row });
+  const event = h.document.dispatch('dragstart', { target: h.row }, (event) => event.stopPropagation());
+  assert.equal(event.cancelBubble, true);
+  assert.equal(event.defaultPrevented, false);
+  await Promise.resolve();
+  h.document.dispatch('pointercancel', { target: h.row });
+  h.document.dispatch('dragover', { target: h.outside });
+  h.window.dispatch('blur');
+  h.leave(h.outside);
+  h.clock.advance(10000);
+  assert.equal(h.activity.held(), true);
+  assert.equal(h.closed, false);
+  h.document.dispatch('drop', { target: h.outside });
+  h.clock.advance(220);
+  assert.equal(h.activity.held(), false);
+  assert.equal(h.closed, true);
+  h.clean();
+});
+await check('throwing official and third-party selections dispose exactly once and preserve the original exception', () => {
+  for (const id of ['official/throw', 'third-party/throw']) {
+    const r = registry(), calls = [], failure = new Error(id);
+    r.views.set([{ id, label: id }]);
+    r.face.resolve = () => ({ source: r.views, ready: Promise.resolve(),
+      select(selected) { assert.equal(selected, id); calls.push('select'); throw failure; },
+      dispose() { calls.push('dispose'); },
+    });
+    const menu = createRailMenu(() => r.face);
+    menu.setBridge(owner().face);
+    menu.faceOf().open(target, { x: 10, y: 20 });
+    assert.throws(() => menu.select(id), (error) => error === failure);
+    assert.deepEqual(calls, ['select', 'dispose']);
+    assert.equal(menu.getSnapshot(), null);
+    menu.close(); menu.dispose();
+    assert.deepEqual(calls, ['select', 'dispose'], 'later close/dispose must not release twice');
+  }
 });
 console.log('OK: ' + checks + ' shared-menu/drag/portal contract regressions.');

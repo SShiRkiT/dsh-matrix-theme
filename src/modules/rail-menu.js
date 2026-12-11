@@ -75,8 +75,8 @@ function createRailMenu(faceOf, focusedElement = () => null, unavailable = () =>
       current = null;
       onActive(false);
       notify();
-      occurrence.resolution.select(id);
-      occurrence.resolution.dispose();
+      try { occurrence.resolution.select(id); }
+      finally { occurrence.resolution.dispose(); }
       return;
     }
     const verb = id.slice(prefix.length);
