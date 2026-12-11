@@ -1,3 +1,6 @@
+const { railInteraction } = require('./rail-interaction');
+const { createRailMenu, railMenuEntries } = require('./rail-menu');
+
 const COLLAPSE_NAMESPACE = 'settings.matrix';
 
 /**
@@ -35,6 +38,7 @@ function groupRailSessions(sessions, workspaces) {
 
 const WORKSPACE_SLOT = 'sidebar.workspaces';
 const BETTER_WORKSPACE_LOCALE = 'betterWorkspace';
+const EMPTY_CATALOG = [];
 
 /**
  * Read the active Better Workspace contribution, not a shadowed registration.
@@ -57,7 +61,7 @@ function searchText(text) {
 
 /**
  * Read Better Workspace's own browser props, not a copy of its preferences.
- * The 0.44.2 browser uses its private store rather than the renderer store.
+ * The 0.48.1 browser owns its view store and publishes a singleton menu bridge.
  * @param {import('@deepseek-ai/cordis').Context} ctx
  * @param {NonNullable<ReturnType<typeof activeBetterWorkspace>>} entry
  */
@@ -70,6 +74,8 @@ function betterWorkspaceBrowser(ctx, entry) {
     if (!['open', 'startSession', 'openWorkspace'].every((key) => typeof face[key] === 'function')) {
       return null;
     }
+    if (typeof face.contextMenuFaceOf !== 'function' || typeof face.setMenuBridge !== 'function'
+      || typeof face.contextMenuFaceOf()?.resolve !== 'function') return null;
     const { hooks, ...props } = face;
     const directoryFlow = hooks?.directoryFlow;
     const locale = ctx.locale;
@@ -78,7 +84,8 @@ function betterWorkspaceBrowser(ctx, entry) {
     if (typeof locale?.bind !== 'function') return null;
     const t = locale.bind(entry.locale);
     if (typeof t !== 'function') return null;
-    return { component: entry.component, props, directoryFlow, t };
+    return { component: entry.component, props, directoryFlow, t,
+      translate: (namespace) => locale.bind(namespace) };
   } catch {
     return null;
   }
@@ -171,6 +178,7 @@ function registerRailHistory(ctx, modeStore) {
       const rail = useRef(null);
       const closeTimer = useRef(null);
       const latest = useRef(null);
+      const interaction = useRef(null);
       /** 'hover' while a pointer opened the flyout; 'hover-click' once adopted. */
       const hoverOrigin = useRef(null);
       /** Whether the pointer currently rests in the rail / in the panel itself. */
@@ -232,12 +240,14 @@ function registerRailHistory(ctx, modeStore) {
        * @param {EventTarget | null | undefined} node
        * @returns {boolean} whether the node belongs to the open flyout region.
        */
-      const insideRegion = (node) => {
+      const insideFlyout = (node) => {
         if (node === null || node === undefined || node === window) return false;
         return Boolean(trigger.current?.contains?.(node)
           || panel.current?.contains?.(node)
           || rail.current?.contains?.(node));
       };
+
+      const insideRegion = (node) => insideFlyout(node) || interaction.current?.owns(node);
 
       /**
        * Arm the shared delayed close, unless the pointer stayed in the region or
@@ -247,7 +257,7 @@ function registerRailHistory(ctx, modeStore) {
        */
       const leaveRegion = (region, relatedTarget) => {
         occupied.current[region] = false;
-        if (latest.current === null || insideRegion(relatedTarget)) return;
+        if (latest.current === null || insideRegion(relatedTarget) || interaction.current?.held()) return;
         // Leaving the rail for the panel (or the reverse) keeps the flyout open,
         // because the pointer already rests in the other half.
         if (occupied.current.rail || occupied.current.panel) return;
@@ -257,7 +267,7 @@ function registerRailHistory(ctx, modeStore) {
           closeTimer.current = null;
           // A stale timer must never dismiss a panel opened after it was armed.
           setOpened((currentValue) => {
-            if (currentValue !== owner) return currentValue;
+            if (currentValue !== owner || interaction.current?.held()) return currentValue;
             hoverOrigin.current = null;
             return null;
           });
@@ -312,13 +322,23 @@ function registerRailHistory(ctx, modeStore) {
         const onRailLeave = (event) => leaveRegion('rail', event?.relatedTarget);
         ownerRail?.addEventListener?.('pointerenter', onRailEnter);
         ownerRail?.addEventListener?.('pointerleave', onRailLeave);
+        const activity = railInteraction({
+          document, window, contains: insideFlyout, cancelClose,
+          resume: (target) => {
+            if (insideRegion(target)) return;
+            occupied.current = { rail: false, panel: false };
+            leaveRegion('panel', target);
+          },
+        });
+        interaction.current = activity;
         const onPointerDown = (event) => {
-          if (portalEvents.has(event) || element?.contains(event.target)
+          if (activity.held() || insideRegion(event.target) || portalEvents.has(event) || element?.contains(event.target)
             || trigger.current?.contains(event.target)) return;
           closeNow();
         };
         const onKeyDown = (event) => {
-          if (event.key !== 'Escape' || event.defaultPrevented || portalEvents.has(event)) return;
+          if (event.key !== 'Escape' || event.defaultPrevented || portalEvents.has(event)
+            || activity.cancelledDrag(event)) return;
           if (!element?.contains(event.target) && !trigger.current?.contains(event.target)) return;
           event.preventDefault();
           // Focus returns to the trigger only because this guard already
@@ -332,6 +352,8 @@ function registerRailHistory(ctx, modeStore) {
         window.addEventListener('resize', positionPanel);
         window.addEventListener('scroll', positionPanel, true);
         return () => {
+          activity.dispose();
+          if (interaction.current === activity) interaction.current = null;
           cancelClose();
           if (rail.current === ownerRail) rail.current = null;
           occupied.current = { rail: false, panel: false };
@@ -404,6 +426,7 @@ function registerRailHistory(ctx, modeStore) {
             children: jsx(HistoryBody, {
               t,
               hostProps,
+              onMenuActive: (value) => interaction.current?.setMenuActive(value),
               // A hover open must not take the caret away from the host input.
               autoFocus: hoverOrigin.current !== 'hover',
               // A delayed navigation from a dismissed flyout must not close a new one.
@@ -418,27 +441,82 @@ function registerRailHistory(ctx, modeStore) {
       });
     };
 
-    const HistoryBody = ({ t, hostProps, onNavigate, autoFocus = true }) => {
+    const HistoryBody = ({ t, hostProps, onNavigate, onMenuActive, autoFocus = true }) => {
       const entry = useSyncExternalStore(subscribeWorkspaceSlot, getBetterWorkspace);
       const BetterBrowser = useMemo(() => {
         const browser = entry && betterWorkspaceBrowser(ctx, entry);
         if (!browser) return null;
+        let Menu;
+        try { ({ Menu } = require('@deepseek-ai/dsh-client-ui-primitives')); }
+        catch { return null; }
+        if (typeof Menu !== 'function') return null;
         const { component, props: injected, directoryFlow } = browser;
         const useDirectoryFlow = typeof directoryFlow?.subscribe === 'function'
           && typeof directoryFlow.getSnapshot === 'function'
           ? (select) => select(useSyncExternalStore(directoryFlow.subscribe,
             directoryFlow.getSnapshot)) : undefined;
 
+        // The footer's renderSlot is NOT authorized for the menu owner's child
+        // holes. Read the same keyed root seats, like BW's own row decorators,
+        // rather than borrowing that capability or re-declaring those holes.
+        const MenuSeat = ({ name, owner, entryKey, host }) => {
+          useSyncExternalStore(
+            (listener) => ctx.slots.subscribe?.(name, listener) ?? (() => {}),
+            () => ctx.slots.getVersion?.(name) ?? 0,
+          );
+          const seat = ctx.slots.entriesOfSlot?.(name)?.find((row) => row.key === entryKey);
+          const face = useMemo(() => seat?.inject?.() ?? {}, [seat]);
+          const bound = { ...face };
+          delete bound.hooks;
+          for (const [key, source] of Object.entries(face.hooks ?? {})) {
+            bound['use' + key[0].toUpperCase() + key.slice(1)] = (select) =>
+              select(useSyncExternalStore(source.subscribe, source.getSnapshot));
+          }
+          return seat ? jsx(seat.component, {
+            ...host, ...bound, ...owner,
+            ...(seat.locale ? { t: browser.translate(seat.locale) } : {}),
+          }) : null;
+        };
+        const SharedMenu = ({ menu, host }) => {
+          const occurrence = useSyncExternalStore(menu.subscribe, menu.getSnapshot);
+          return occurrence?.prepared ? jsx(MenuOccurrence, { menu, host, occurrence }) : null;
+        };
+        const MenuOccurrence = ({ menu, host, occurrence }) => {
+          const { target, point, resolution, bridge } = occurrence;
+          const items = useSyncExternalStore(resolution.source.subscribe, resolution.source.getSnapshot);
+          let catalogSource;
+          try { catalogSource = injected.shippedBrowserFace?.()?.hooks?.shortcuts; }
+          catch { /* Optional catalog; never consume its command/request channels. */ }
+          const catalog = useSyncExternalStore(
+            catalogSource?.subscribe ?? (() => () => {}),
+            catalogSource?.getSnapshot ?? (() => EMPTY_CATALOG),
+          );
+          const icon = (value) => jsx(MenuSeat, { name: 'contextMenu.icon', owner: { icon: value }, entryKey: value.key, host });
+          const entries = (rows) => railMenuEntries(rows, catalog, icon, target, bridge);
+          return jsx(Menu, {
+            open: true, anchor: null, portal: true, autoFocus: true, contextual: true,
+            anchorPoint: point, returnFocus: () => occurrence.returnFocus,
+            items: entries(items.filter((item) => !item.afterContent)),
+            footer: entries(items.filter((item) => item.afterContent)),
+            onClose: menu.close, onSelect: menu.select,
+            submenuBackLabel: browser.translate('contextMenu')('back'),
+            isExternalTrigger: (node) => Boolean((node?.closest ? node : node?.parentElement)?.closest?.('[data-context-menu-trigger]')),
+            children: jsx(MenuSeat, { name: 'contextMenu.content', owner: { target, dismiss: menu.close }, entryKey: target.kind, host }),
+          });
+        };
         const RenderBrowser = ({ fallback, host, close }) => {
           const container = useRef(null);
           const [empty, setEmpty] = useState(false);
+          const menu = useMemo(() => createRailMenu(injected.contextMenuFaceOf,
+            () => document.activeElement, () => setEmpty(true), onMenuActive), []);
+          useEffect(() => () => menu.dispose(), [menu]);
           useEffect(() => {
             const element = container.current;
             if (!element) return undefined;
             // Better Workspace wraps its seat in its own boundary that returns
             // null on failure; our outer error boundary cannot see that error.
             const check = () => {
-              if (!element.querySelector(':scope > .bw-root')) setEmpty(true);
+              if (!element.querySelector(':scope > .bw-root')) { menu.close(); setEmpty(true); }
             };
             check();
             if (typeof MutationObserver !== 'function') return undefined;
@@ -459,10 +537,10 @@ function registerRailHistory(ctx, modeStore) {
             close();
             return result;
           };
-          return jsx('div', {
+          return jsxs('div', {
             ref: container,
             'data-dsh-rail-better-workspace': '',
-            children: jsx(component, {
+            children: [jsx(component, {
               ...host,
               ...injected,
               t: browser.t,
@@ -470,14 +548,14 @@ function registerRailHistory(ctx, modeStore) {
               expandSidebar: () => {},
               useDirectoryFlow,
               shippedBrowserFace: () => null,
-              setMenuBridge: undefined,
-              // Use Better Workspace's local context menu, not the shared
-              // menu wired to the original sidebar instance's action bridge.
-              contextMenuFaceOf: undefined,
+              // Collect this instance's callbacks without ever overwriting the
+              // original sidebar's singleton bridge or shortcut consumer.
+              setMenuBridge: menu.setBridge,
+              contextMenuFaceOf: menu.faceOf,
               open: navigate(injected.open),
               startSession: navigate(injected.startSession),
               openWorkspace: navigate(injected.openWorkspace),
-            }),
+            }), jsx(SharedMenu, { menu, host })],
           });
         };
 

@@ -119,10 +119,15 @@ and keeps the stylesheet flat.
 When [`dsh-better-workspace`](https://github.com/KannaKuron/dsh-better-workspace) owns the
 workspace slot, the Windows rail flyout renders its own workspace browser and shares its
 view state: nested folders, expanded groups, sorting, custom styling and search. The
-flyout uses Better Workspace's local context menu and leaves the sidebar slot, shared
-menu bridge and global shortcuts with the original browser. The adapter targets the
-private interface of `dsh-better-workspace` 0.44.2. If the plugin is absent, superseded or
-incompatible, the flyout falls back to Matrix's searchable DSH list.
+adapter targets the private browser interface of `dsh-better-workspace` **0.48.1** and
+the host shared-menu registry's `resolve()` contract. Session/workspace menus resolve the
+same official, third-party and Better Workspace entries and use the same Menu primitive.
+Browser-local actions are routed to the floating instance, without replacing the sidebar
+slot, writing its singleton menu bridge or consuming global shortcut requests twice.
+Virtual groups keep Better Workspace's local menu. Dragging suspends leave-to-close until
+drop/end/cancel; menus, submenus and move-group dialogs (including body portals) also keep
+the flyout open. If the plugin is absent, superseded or incompatible, the flyout falls back
+to Matrix's searchable DSH list.
 
 ## Development
 

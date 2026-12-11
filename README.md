@@ -93,8 +93,11 @@ dsh plugin --profile desktop add "D:\path\to\dsh-matrix-theme"
 
 当 [`dsh-better-workspace`](https://github.com/KannaKuron/dsh-better-workspace) 接管工作区插槽时，
 Windows 缩略栏浮层直接渲染它的工作区浏览器，共用目录树、分组展开状态、自定义样式、排序与搜索。
-浮层用 Better Workspace 的本地右键菜单，不替换原侧栏插槽、不接管共享菜单桥或全局快捷键。
-适配以 `dsh-better-workspace` 0.44.2 的私有接口为基准；未安装、被其他插件替代或接口不兼容时，
+适配以 `dsh-better-workspace` **0.48.1** 的私有浏览器接口与 DSH 共享菜单的 `resolve()` 契约为基准。
+会话/工作区右键菜单从同一注册表读取官方项、第三方扩展与 Better Workspace 项，使用相同的 Menu 原语，
+浮层专属动作只路由到浮层实例的回调；不替换原侧栏插槽、不写入原侧栏的单例菜单桥，也不重复消费全局快捷键。
+虚拟分组保留 Better Workspace 的本地菜单。拖拽期间暂停离开关窗，结束/取消后恢复；菜单、子菜单与
+移动分组对话框（包括 body portal）交互期间保持面板打开。未安装、被其他插件替代或接口不兼容时，
 浮层退回 Matrix 的 DSH 可搜索列表。
 
 ## 开发

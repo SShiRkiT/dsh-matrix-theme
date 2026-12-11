@@ -128,6 +128,7 @@ async function checkRail(registration, document, browserWindow, timers) {
       },
     },
     '@deepseek-ai/dsh-client-store': { createSnapshotStore: snapshotStore },
+    '@deepseek-ai/dsh-client-ui-primitives': { Menu: () => null },
   };
   const components = new Map();
   const calls = [];
@@ -309,7 +310,7 @@ async function checkRail(registration, document, browserWindow, timers) {
   assert.equal(panel.props.ref.current.style.values.get('--mx-history-width'), '380px');
   assert.equal(panel.props.ref.current.style.values.get('--mx-history-height'), '480px');
   assert.equal(typeof windowListeners.get('resize'), 'function');
-  assert.equal(typeof windowListeners.get('scroll'), 'function');
+  assert.equal(typeof windowListeners.get('scroll:capture'), 'function');
   assert.equal(focused, inside);
   const press = (target) => ({ key: 'Escape', target, preventDefault() { this.defaultPrevented = true; } });
   const nestedPointer = pointer(nestedPortal);
@@ -492,6 +493,33 @@ async function checkRail(registration, document, browserWindow, timers) {
   timers.advance(220);
   assert.equal(opened, null);
 
+  // Real HistoryFlyout integration: capture sees HTML5 dragstart even when BW
+  // stops bubbling on the session row, and every leave/timer path stays locked.
+  hoverPanel = hoverOpen();
+  panelEnter(hoverPanel);
+  document.listeners.get('dragstart:capture')({ type: 'dragstart', target: inside });
+  panelLeave(hoverPanel, inside, { relatedTarget: outside });
+  document.listeners.get('dragover:capture')({ type: 'dragover', target: outside });
+  timers.advance(1000);
+  assert.notEqual(opened, null, 'native drag over the conversation must not close the real flyout');
+  document.listeners.get('dragend:capture')({ type: 'dragend', target: inside });
+  timers.advance(219);
+  assert.notEqual(opened, null);
+  timers.advance(1);
+  assertClosed();
+
+  hoverPanel = hoverOpen();
+  inside.closest = () => inside;
+  document.listeners.get('pointerdown:capture')({ ...pointer(inside), button: 0, pointerId: 9 });
+  panelLeave(hoverPanel, inside, { relatedTarget: outside });
+  document.listeners.get('pointermove:capture')({ target: outside });
+  timers.advance(1000);
+  assert.notEqual(opened, null, 'pointer drag over the conversation must remain held');
+  document.listeners.get('pointerup:capture')({ type: 'pointerup', target: outside, pointerId: 9 });
+  timers.advance(220);
+  assertClosed();
+  delete inside.closest;
+
   const openPanel = () => {
     if (opened === null) clickTrigger();
     return renderControl()[1].child;
@@ -545,10 +573,19 @@ async function checkRail(registration, document, browserWindow, timers) {
   const bridge = () => { throw new Error('must not use the sidebar bridge'); };
   const local = { useStore: () => {}, actions: {} };
   const browserActions = [];
+  const sharedActions = [
+    { id: 'official/pin', label: 'Pin', icon: { key: 'workspace.pin' } },
+    { id: 'bw-session-extras/bw-move-group', label: 'Move to group', separatorBefore: true },
+  ];
+  const sharedSelections = [];
+  const sharedMenus = { resolve: () => ({
+    source: { subscribe: () => () => {}, getSnapshot: () => sharedActions },
+    ready: Promise.resolve(), select: (id) => sharedSelections.push(id), dispose() {},
+  }) };
   const face = {
     localStore: () => local,
     setMenuBridge: bridge,
-    contextMenuFaceOf: bridge,
+    contextMenuFaceOf: () => sharedMenus,
     shippedBrowserFace: bridge,
     hooks: { directoryFlow: { getSnapshot: () => true, subscribe: () => () => {} } },
     open: (...args) => { browserActions.push(['open', ...args]); return 'opened'; },
@@ -591,7 +628,7 @@ async function checkRail(registration, document, browserWindow, timers) {
     const render = getBoundary().render();
     const wrapper = render.type(render.props);
     assert.equal(wrapper.props['data-dsh-rail-better-workspace'], '');
-    return wrapper.props.children;
+    return wrapper.props.children[0];
   };
   const browser = getBrowser();
   assert.equal(browser.type, better.component);
@@ -602,10 +639,32 @@ async function checkRail(registration, document, browserWindow, timers) {
   assert.equal(browser.props.useWorkspaces((snapshot) => snapshot), workspaces);
   assert.equal(browser.props.useDirectoryFlow((occupied) => occupied), true);
   assert.equal(browser.props.hooks, undefined);
-  assert.equal(browser.props.setMenuBridge, undefined);
-  assert.equal(browser.props.contextMenuFaceOf, undefined);
+  assert.equal(typeof browser.props.setMenuBridge, 'function');
+  assert.notEqual(browser.props.setMenuBridge, bridge, 'the sidebar bridge is never published by the flyout');
+  assert.equal(typeof browser.props.contextMenuFaceOf().open, 'function');
   assert.equal(browser.props.shippedBrowserFace(), null);
   assert.equal(face.setMenuBridge, bridge);
+  const menuRender = getBoundary().render();
+  const menuWrapper = menuRender.type(menuRender.props);
+  const [menuBrowser, menuNode] = menuWrapper.props.children;
+  let movedPayload = null;
+  menuBrowser.props.setMenuBridge({ moveGroup: (...args) => { movedPayload = args; } });
+  menuBrowser.props.contextMenuFaceOf().open({ kind: 'session', value: { sessionId: 'past', displayTitle: 'Work session' } }, { x: 20, y: 30 });
+  await new Promise((resolve) => {
+    const unsubscribe = menuBrowser.props.contextMenuFaceOf().active.subscribe(() => { unsubscribe(); resolve(); });
+  });
+  const occurrence = menuNode.type(menuNode.props);
+  const menuElement = occurrence.type(occurrence.props);
+  assert.equal(menuElement.props.portal, true);
+  assert.equal(menuElement.props.contextual, true);
+  assert.deepEqual(Array.from(menuElement.props.items, (item) => item.id), [
+    'official/pin', 'bw-session-extras/bw-move-group:separator', 'bw-session-extras/bw-move-group',
+  ]);
+  menuElement.props.onSelect('bw-session-extras/bw-move-group');
+  assert.equal(movedPayload[0], 'session');
+  assert.equal(movedPayload[1].id, 'past');
+  assert.equal(sharedSelections.length, 0, 'BW actions must not invoke the hidden sidebar dialog');
+  assert.notEqual(opened, null, 'moving to a group does not navigate away or close the flyout');
   assert.equal(browser.props.open('past'), 'opened');
   assert.equal(opened, null);
   getBrowser().props.startSession('project');
@@ -634,7 +693,7 @@ async function checkRail(registration, document, browserWindow, timers) {
   monitorBrowser = true;
   const wrapper = render.type(render.props);
   wrapper.props.ref.current = { querySelector: () => null }; // Better Workspace's own boundary
-  const [checkRendered] = effects;
+  const checkRendered = effects.at(-1);
   effects = null;
   checkRendered();
   assert.equal(render.type(render.props), render.props.fallback);
@@ -729,20 +788,22 @@ try {
     innerHeight: 900,
     setTimeout: timers.setTimeout,
     clearTimeout: timers.clearTimeout,
-    addEventListener: (type, listener) => browserWindowListeners.set(type, listener),
-    removeEventListener: (type, listener) => {
-      assert.equal(browserWindowListeners.get(type), listener);
-      browserWindowListeners.delete(type);
+    addEventListener: (type, listener, capture) => browserWindowListeners.set(type + (capture ? ':capture' : ''), listener),
+    removeEventListener: (type, listener, capture) => {
+      const key = type + (capture ? ':capture' : '');
+      assert.equal(browserWindowListeners.get(key), listener);
+      browserWindowListeners.delete(key);
     },
   };
   const document = {
     body: {},
     documentElement: {},
     listeners,
-    addEventListener: (type, listener) => listeners.set(type, listener),
-    removeEventListener: (type, listener) => {
-      assert.equal(listeners.get(type), listener);
-      listeners.delete(type);
+    addEventListener: (type, listener, capture) => listeners.set(type + (capture ? ':capture' : ''), listener),
+    removeEventListener: (type, listener, capture) => {
+      const key = type + (capture ? ':capture' : '');
+      assert.equal(listeners.get(key), listener);
+      listeners.delete(key);
     },
   };
   vm.runInNewContext(client, {
@@ -774,7 +835,7 @@ try {
   checkNativeConfiguration(registration);
   await checkRail(registration, document, browserWindow, timers);
 } catch (error) {
-  failures.push(`lib/client.js client or rail regression: ${error.message}`);
+  failures.push(`lib/client.js client or rail regression: ${error.stack || error.message}`);
 }
 
 // 2. Marker replaced and CSS present.
